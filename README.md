@@ -13,67 +13,191 @@ A professional AI media studio for **image and video generation**, powered by [O
 - ✨ **Prompt intelligence** — GLM-5.3-Flash powered prompt enhance/improve/rewrite/translate with review-before-apply
 - 🗂️ **Gallery, history, favorites, prompt library, collections, usage tracking (estimates)**
 - ⌨️ **Command palette (Ctrl+K)**, keyboard shortcuts, dark/light theme, English + Persian (RTL, **Vazirmatn** typeface)
-- 🌐 **Configurable binding** — `HOST`/`PORT` env vars for dev and production (defaults `0.0.0.0:3000`)
+- 🌐 **Configurable binding** — `HOST`/`PORT` env vars for dev and production
 - 🧹 **Self-healing queue** — jobs stuck in queued/processing longer than `JOB_STALE_MINUTES` are auto-expired
 - 🔒 **Security-first** — the OpenRouter API key never reaches the browser; it is stored AES-256-GCM encrypted server-side
 - 🧪 **Mock mode** (`MOCK_AI=true`) — full UI development without spending credits
 
-## Prerequisites
+---
 
-- **Node.js ≥ 18.17** (20 LTS recommended)
-- npm ≥ 9
-- An [OpenRouter API key](https://openrouter.ai/keys) (only for real generation; mock mode needs none)
-- For the Windows desktop build: no extra tooling required (Electron)
+## 1. Prerequisites
 
-## Installation
+| Requirement | Notes |
+|---|---|
+| **Node.js ≥ 18.17** | 20 LTS recommended (verified on Node 20/24) |
+| **npm ≥ 9** | ships with Node |
+| **OpenRouter API key** | only for real generation — [get one here](https://openrouter.ai/keys). Mock mode needs no key. |
+| **Windows** | only for the desktop build (`electron:build`). Web and dev work on any OS. |
+| First-run extra | `npx playwright install chromium` before running the E2E suite |
+
+## 2. Install
 
 ```bash
-git clone <your-repo-url> mediaforge-ai
+git clone https://github.com/alimc98/mediaforge-ai.git
 cd mediaforge-ai
 npm install
-cp .env.example .env.local   # optional — the key can also be set in the Settings UI
 ```
 
-## Environment variables
+`npm install` also runs a `postinstall` step (`electron-builder install-app-deps`) that rebuilds native Electron dependencies; a failure there is non-fatal for web-only work.
 
-See `.env.example`. Key variables:
+### Configure the environment (optional)
 
-| Variable | Purpose |
-|---|---|
-| `OPENROUTER_API_KEY` | Server-side key (optional; can be set encrypted via Settings UI) |
-| `MOCK_AI` | `true` → all AI calls return realistic mock responses |
-| `MEDIA_STORAGE_PATH` | Where generated media is stored (default `./media`) |
-| `DATA_DIR` | Where the local database lives (default `./.data`) |
-| `CREDENTIAL_SECRET` | Explicit encryption secret for stored credentials |
-| `HOST` / `PORT` | Server binding for dev + production (defaults `0.0.0.0` / `3000`) |
-| `JOB_STALE_MINUTES` | Auto-expire jobs stuck queued/processing after this (default 120) |
-
-## Development
+The app runs without any `.env` file — the key can be entered in **Settings → API**. To use a file:
 
 ```bash
-npm run dev          # web dev server (http://localhost:3000)
-npm run dev:mock     # mock mode — no API calls, no credits
-npm run typecheck    # strict TypeScript check
-npm run lint
-npm test             # vitest unit tests
-npm run test:e2e     # Playwright (auto-starts mock server)
+# Windows (PowerShell)
+Copy-Item .env.example .env.local
+# macOS / Linux
+cp .env.example .env.local
 ```
 
-## Web build
+Then set what you need:
+
+```env
+OPENROUTER_API_KEY=    # or leave empty and paste the key in the Settings UI
+MOCK_AI=false
+HOST=0.0.0.0
+PORT=3000
+```
+
+Never commit `.env`, `.env.local` or a real key — they are already in `.gitignore`.
+
+### Environment variables
+
+Everything lives in `.env.example`; all variables are optional.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `OPENROUTER_API_KEY` | — | Server-side key. Optional; the Settings UI can store it encrypted instead. |
+| `MOCK_AI` | `false` | `true` or `1` → all AI calls return mock responses (no network, no credits) |
+| `MEDIA_STORAGE_PATH` | `./media` (web) / `<userData>/media` (desktop) | Where generated media is written |
+| `DATA_DIR` | `./.data` (web) / `<userData>/data` (desktop) | Where the local database lives |
+| `CREDENTIAL_SECRET` | derived per machine | Explicit encryption secret for stored credentials |
+| `HOST` | `0.0.0.0` | Server binding for `npm run dev` / `npm start` |
+| `PORT` | `3000` | Server port for `npm run dev` / `npm start` |
+| `JOB_STALE_MINUTES` | `120` | Auto-expire jobs stuck in queued/processing |
+| `BUILD_FOR_ELECTRON` | — | `true` switches Next's output to `export`; leave unset for the standard `standalone` build |
+
+> ⚠️ Binding to `0.0.0.0` exposes the app on your network. MediaForge is a single-user app **without authentication** — see [SECURITY.md](SECURITY.md) before exposing it beyond localhost.
+
+## 3. Run — web
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | Next.js dev server on `http://localhost:3000` (real OpenRouter calls) |
+| `npm run dev:mock` | Same server with **mock mode** — no key, no network, no credits |
+| `npm run build` | Production build (Next.js `standalone` output) |
+| `npm start` | Serves the production build using `HOST`/`PORT` |
+
+### Development
+
+```bash
+npm run dev          # http://localhost:3000
+```
+
+Custom host/port, cross-platform (flags win over env vars):
+
+```bash
+npm run dev -- --port 4000
+npm run dev -- --host 127.0.0.1 --port 4000
+# or
+HOST=127.0.0.1 PORT=4000 npm run dev
+```
+
+Both forms are handled by `scripts/next-launcher.js`, so they behave the same in Git Bash, PowerShell and cmd.
+
+### Mock mode (recommended for UI work)
+
+```bash
+npm run dev:mock          # = MOCK_AI=true
+```
+
+Mock mode returns realistic canned responses for image/video generation, model discovery and the prompt tools, and writes placeholder media locally. Use it to build UI, run the E2E suite, or try the app without an API key.
+
+### Production build (web)
 
 ```bash
 npm run build
-npm start            # production server
+npm start                          # http://localhost:3000
+# standalone alternative:
+node .next/standalone/server.js
 ```
 
-## Windows desktop build
+## 4. Run — Windows desktop (Electron)
+
+The desktop app starts the same Next.js production server locally and loads it in a hardened Electron window (`contextIsolation`, `sandbox`, no `nodeIntegration`).
+
+### Desktop development
 
 ```bash
-npm run electron:dev     # dev: Next dev server + Electron window
-npm run electron:build   # production: builds Next standalone + NSIS/portable installer
+npm run electron:dev
 ```
 
-The Electron main process stores data in `%APPDATA%/MediaForge AI/{data,media}` so it persists across updates.
+This runs the dev server in **mock mode** on `127.0.0.1:3000`, waits for it to answer, then opens the Electron window on that same URL. Editing a file hot-reloads the window.
+
+To use another port, set `MEDIAFORGE_PORT` (the packaged app defaults to `34567`):
+
+```bash
+MEDIAFORGE_PORT=4000 npm run electron:dev
+```
+
+### Build the Windows installer
+
+```bash
+npm run electron:build
+```
+
+Runs `next build` (standalone output) and then `electron-builder --win`, producing in `dist-electron/`:
+
+- `MediaForge AI Setup <version>.exe` — NSIS installer
+- `MediaForge AI <version>.exe` — portable build
+
+Notes:
+
+- Build artifacts are **not** committed (`dist-electron/` is git-ignored).
+- The installer is unsigned, so Windows SmartScreen may warn on first launch.
+- Desktop data (`data/` database + `media/`) lives in `%APPDATA%/MediaForge AI/`, so it survives updates and uninstalls.
+
+### Where things are stored
+
+| Context | Data dir | Media dir |
+|---|---|---|
+| Web dev / server | `./.data` | `./media` |
+| Desktop app | `%APPDATA%/MediaForge AI/data` | `%APPDATA%/MediaForge AI/media` |
+
+Both are git-ignored and never leave your machine.
+
+## 5. Verify the install
+
+```bash
+curl http://localhost:3000/api/health    # health endpoint used by the desktop shell
+npm run typecheck                        # strict TypeScript
+npm run lint
+npm test                                 # Vitest unit suite
+npx playwright install chromium          # first run only
+npm run test:e2e                         # Playwright, auto-starts `dev:mock`
+```
+
+All npm scripts:
+
+| Script | Purpose |
+|---|---|
+| `dev` / `dev:mock` | dev server (real / mock) |
+| `build` / `start` | production build / serve |
+| `typecheck` / `lint` / `format` | TypeScript, ESLint, Prettier |
+| `test` / `test:watch` / `test:e2e` | Vitest once / watch, Playwright |
+| `electron:dev` / `electron:build` | desktop dev / installer build |
+
+## 6. Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `EADDRINUSE: port 3000` | another dev server is running — `npm run dev -- --port 4000`, or stop the old process |
+| Windows Firewall prompt on `npm run dev` | expected: the default bind is `0.0.0.0`. Use `--host 127.0.0.1` to stay local |
+| Electron window is blank | the dev server is not up yet, or `MEDIAFORGE_PORT` does not match the dev server port |
+| "No models" / empty catalog | requires a valid key: Settings → API → **Validate**, then Models → **Refresh catalog** (mock mode shows fake models) |
+| E2E fails immediately | run `npx playwright install chromium` once |
+| Nothing generates in mock mode | expected — mock output is placeholder media, no real generation |
 
 ## OpenRouter configuration
 
@@ -89,10 +213,11 @@ The Electron main process stores data in `%APPDATA%/MediaForge AI/{data,media}` 
 
 ## Testing
 
-- **Unit (Vitest):** capability parsing, request validation, error taxonomy, path traversal protection
+- **Unit (Vitest):** capability parsing, request validation, error taxonomy, path traversal protection, paste isolation, video contract/polling
 - **E2E (Playwright):** dashboard, model discovery, image generation flow, gallery, settings, command palette — all against mock mode, no API key required
 
 ```bash
 npm test
 npx playwright install chromium   # first run only
 npm run test:e2e
+```
