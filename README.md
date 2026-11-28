@@ -1,8 +1,21 @@
-# MediaForge AI
+<div align="center">
 
-A professional AI media studio for **image and video generation**, powered by [OpenRouter](https://openrouter.ai). Works as a **web application** and as a **Windows desktop application** (Electron) from the same codebase.
+<img src="assets/logo.png" width="112" alt="MediaForge AI" />
 
-![status](https://img.shields.io/badge/status-production--ready-blue)
+<h1>MediaForge AI</h1>
+
+<p>A professional AI media studio for <strong>image and video generation</strong>, powered by <a href="https://openrouter.ai">OpenRouter</a>.<br />
+Runs as a <strong>web app</strong> and as a <strong>Windows desktop app</strong> (Electron) from the same codebase.</p>
+
+<p>
+  <img alt="status" src="https://img.shields.io/badge/status-production--ready-blue" />
+  <img alt="license" src="https://img.shields.io/badge/license-MIT-green" />
+  <img alt="node" src="https://img.shields.io/badge/node-%E2%89%A5%2018.17-brightgreen" />
+  <img alt="next" src="https://img.shields.io/badge/Next.js-15-black" />
+  <img alt="electron" src="https://img.shields.io/badge/Electron-33-47848F" />
+</p>
+
+</div>
 
 ## Highlights
 
@@ -17,6 +30,20 @@ A professional AI media studio for **image and video generation**, powered by [O
 - 🧹 **Self-healing queue** — jobs stuck in queued/processing longer than `JOB_STALE_MINUTES` are auto-expired
 - 🔒 **Security-first** — the OpenRouter API key never reaches the browser; it is stored AES-256-GCM encrypted server-side
 - 🧪 **Mock mode** (`MOCK_AI=true`) — full UI development without spending credits
+
+---
+
+## Screenshots
+
+| Dashboard | Create studio |
+|---|---|
+| ![Dashboard](docs/screenshots/01-home.png) | ![Create studio](docs/screenshots/02-studio.png) |
+
+### Model catalog
+
+![Model catalog](docs/screenshots/03-models.png)
+
+<sub>Captured with `npm run dev:mock` against an empty local store — no API key, no credits, no real data.</sub>
 
 ---
 
@@ -221,3 +248,7 @@ npm test
 npx playwright install chromium   # first run only
 npm run test:e2e
 ```
+
+## License
+
+Released under the [MIT License](LICENSE). © 2026 Ali ([alimc98](https://github.com/alimc98)).
