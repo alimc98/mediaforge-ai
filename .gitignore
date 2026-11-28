@@ -1,0 +1,18 @@
+node_modules/
+.next/
+out/
+dist-electron/
+.data/
+media/
+.env
+.env.local
+.env*.local
+*.tsbuildinfo
+next-env.d.ts
+test-results/
+playwright-report/
+# generated artifacts and local logs
+prod.log
+*.log
+*.zip
+.freebuff/

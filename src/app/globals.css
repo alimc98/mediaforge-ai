@@ -1,0 +1,113 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --radius: 0.625rem;
+  /* Light theme */
+  --background: 40 33% 98%;
+  --foreground: 240 10% 12%;
+  --card: 0 0% 100%;
+  --card-foreground: 240 10% 12%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 240 10% 12%;
+  --primary: 258 80% 60%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 240 5% 92%;
+  --secondary-foreground: 240 6% 16%;
+  --muted: 240 5% 94%;
+  --muted-foreground: 240 4% 44%;
+  --accent: 258 80% 95%;
+  --accent-foreground: 258 60% 40%;
+  --destructive: 0 72% 51%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 240 6% 88%;
+  --input: 240 6% 88%;
+  --ring: 258 80% 60%;
+}
+
+.dark {
+  /* Dark-first professional studio theme */
+  --background: 240 12% 7%;
+  --foreground: 240 10% 92%;
+  --card: 240 10% 10%;
+  --card-foreground: 240 10% 92%;
+  --popover: 240 12% 9%;
+  --popover-foreground: 240 10% 92%;
+  --primary: 258 85% 66%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 240 8% 16%;
+  --secondary-foreground: 240 8% 85%;
+  --muted: 240 8% 14%;
+  --muted-foreground: 240 6% 58%;
+  --accent: 258 40% 20%;
+  --accent-foreground: 258 80% 85%;
+  --destructive: 0 68% 55%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 240 8% 17%;
+  --input: 240 8% 18%;
+  --ring: 258 85% 66%;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html {
+    @apply scroll-smooth;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: 'rlig' 1, 'calt' 1;
+  }
+  /* Persian (RTL): Vazirmatn is the primary typeface. The font variable is
+     injected by next/font in layout.tsx. */
+  html[dir='rtl'] body,
+  html[lang='fa'] body {
+    font-family: var(--font-vazirmatn), 'Segoe UI', Tahoma, system-ui, sans-serif;
+    font-size: 15px; /* Persian script reads slightly larger */
+  }
+  ::selection {
+    @apply bg-primary/30;
+  }
+  /* Focus visibility for accessibility */
+  :focus-visible {
+    @apply outline-none ring-2 ring-ring ring-offset-2 ring-offset-background;
+  }
+}
+
+@layer utilities {
+  .glass {
+    @apply bg-card/70 backdrop-blur-xl border border-border/60;
+  }
+  .scrollbar-thin {
+    scrollbar-width: thin;
+    scrollbar-color: hsl(var(--muted-foreground) / 0.3) transparent;
+  }
+  .scrollbar-thin::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  .scrollbar-thin::-webkit-scrollbar-thumb {
+    @apply rounded-full bg-muted-foreground/25;
+  }
+  .scrollbar-thin::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  /* Keep numerals/IDs Latin (readable) inside RTL text */
+  html[dir='rtl'] .ltr-nums {
+    direction: ltr;
+    unicode-bidi: embed;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
