@@ -7,6 +7,7 @@ import {
   HORMOUZ_VIDEO_MODELS,
   type HormouzMediaModel,
 } from '@/lib/providers/hormouz-catalog';
+import { hormouzImageSpec } from '@/lib/providers/hormouz-model-specs';
 import type {
   FetchImplementation,
   ProviderCatalog,
@@ -73,7 +74,7 @@ function mediaCapabilities(model: HormouzMediaModel): ModelCapabilities {
     isVideoModel: isVideo,
     isDedicatedImageModel: !isVideo,
     isVariant: false,
-    parameters: [],
+    parameters: isVideo ? [] : (hormouzImageSpec(model.id)?.parameters ?? []),
     supportedGenerationTypes: model.generationTypes,
   };
 }

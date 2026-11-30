@@ -211,7 +211,11 @@ export function buildDedicatedImageRequest(caps: ModelCapabilities, input: Image
       }
     }
     if (Object.keys(filtered).length > 0) {
-      body.provider = { options: { [providerSlug]: filtered } };
+      if (caps.provider === 'hormouz') {
+        Object.assign(body, filtered);
+      } else {
+        body.provider = { options: { [providerSlug]: filtered } };
+      }
     }
   }
 

@@ -9,6 +9,29 @@
  *  - 'unavailable' — provider publishes no usable pricing
  */
 import type { ModelCapabilities } from '@/lib/types';
+import { hormouzImageSpec } from '@/lib/providers/hormouz-model-specs';
+
+function hormouzImageCost(modelId: string, n: number, quality?: string): CostEstimate {
+  const spec = hormouzImageSpec(modelId);
+  if (!spec) return { amount: undefined, basis: 'unavailable', derivation: 'Price not published' };
+  if (spec.flatPriceUsd !== undefined) {
+    return {
+      amount: spec.flatPriceUsd * n,
+      basis: 'formula',
+      derivation: `$${spec.flatPriceUsd} × ${n} image${n > 1 ? 's' : ''}`,
+    };
+  }
+  const tier = quality && quality !== 'auto' ? quality : 'high';
+  const perImage = spec.qualityPriceUsd?.[tier as keyof NonNullable<typeof spec.qualityPriceUsd>];
+  if (perImage === undefined) {
+    return { amount: undefined, basis: 'unavailable', derivation: `No published price for ${tier}` };
+  }
+  return {
+    amount: perImage * n,
+    basis: 'formula',
+    derivation: `$${perImage} (${tier}) × ${n} image${n > 1 ? 's' : ''}`,
+  };
+}
 
 /** Approximate output-image tokens by pixel count (Gemini-style: ~1290 tokens
  *  per 1024x1024 image ⇒ ~1 token per 812 px). Adjusted per aspect ratio. */
@@ -44,6 +67,10 @@ export function estimateImageCost(
   opts: { n?: number; resolution?: string; aspectRatio?: string; quality?: string } = {},
 ): CostEstimate {
   const n = opts.n && opts.n > 0 ? opts.n : 1;
+
+  if (caps.provider === 'hormouz') {
+    return hormouzImageCost(caps.id, n, opts.quality);
+  }
 
   // 1) Data-driven pricing scheme from the endpoints API (dedicated image
   //    models): cost = megapixels × rate per output image.
