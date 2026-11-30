@@ -44,27 +44,64 @@ const REQUIRED_ENV = [
   'ARVAN_S3_SECRET_KEY',
 ] as const;
 
-export function loadObjectStorageConfig(env: NodeJS.ProcessEnv = process.env): ObjectStorageConfig {
-  for (const name of REQUIRED_ENV) {
-    if (!env[name]?.trim()) {
-      throw new AppError(
-        'storage_not_configured',
-        `${name} is not set`,
-        500,
-        'Reference image storage is not configured. Ask the administrator to set the object storage keys.',
-      );
-    }
+export function deriveRegion(endpoint: string): string | undefined {
+  const host = new URL(endpoint).hostname;
+  const match = host.match(/\.s3\.([a-z0-9-]+)\.arvanstorage\.ir$/i);
+  return match?.[1];
+}
+
+export interface StoredObjectStorageSettings {
+  endpoint?: string;
+  region?: string;
+  bucket?: string;
+  accessKeyId?: string;
+  secretAccessKey?: string;
+}
+
+export function resolveObjectStorageConfig(
+  env: NodeJS.ProcessEnv,
+  stored: StoredObjectStorageSettings,
+): ObjectStorageConfig {
+  const pick = (envName: (typeof REQUIRED_ENV)[number], fallback: string | undefined) =>
+    env[envName]?.trim() || fallback?.trim() || undefined;
+
+  const endpoint = pick('ARVAN_S3_ENDPOINT', stored.endpoint);
+  const region =
+    pick('ARVAN_S3_REGION', stored.region) ?? (endpoint ? deriveRegion(endpoint) : undefined);
+  const bucket = pick('ARVAN_S3_BUCKET', stored.bucket);
+  const accessKeyId = pick('ARVAN_S3_ACCESS_KEY', stored.accessKeyId);
+  const secretAccessKey = pick('ARVAN_S3_SECRET_KEY', stored.secretAccessKey);
+
+  const values: Array<[(typeof REQUIRED_ENV)[number], string | undefined]> = [
+    ['ARVAN_S3_ENDPOINT', endpoint],
+    ['ARVAN_S3_REGION', region],
+    ['ARVAN_S3_BUCKET', bucket],
+    ['ARVAN_S3_ACCESS_KEY', accessKeyId],
+    ['ARVAN_S3_SECRET_KEY', secretAccessKey],
+  ];
+  const missing = values.filter(([, value]) => !value).map(([name]) => name);
+  if (missing.length > 0) {
+    throw new AppError(
+      'storage_not_configured',
+      `Object storage is missing: ${missing.join(', ')}`,
+      500,
+      'Reference image storage is not configured. Fill in the storage settings in Settings → Storage.',
+    );
   }
   return {
-    endpoint: env.ARVAN_S3_ENDPOINT!.trim(),
-    region: env.ARVAN_S3_REGION!.trim(),
-    bucket: env.ARVAN_S3_BUCKET!.trim(),
-    accessKeyId: env.ARVAN_S3_ACCESS_KEY!.trim(),
-    secretAccessKey: env.ARVAN_S3_SECRET_KEY!.trim(),
+    endpoint: endpoint!,
+    region: region!,
+    bucket: bucket!,
+    accessKeyId: accessKeyId!,
+    secretAccessKey: secretAccessKey!,
   };
 }
 
-function s3Ops(config: ObjectStorageConfig): ObjectStorageOps {
+export function loadObjectStorageConfig(env: NodeJS.ProcessEnv = process.env): ObjectStorageConfig {
+  return resolveObjectStorageConfig(env, {});
+}
+
+export function storageOpsFor(config: ObjectStorageConfig): ObjectStorageOps {
   const client = new S3Client({
     endpoint: config.endpoint,
     region: config.region,
@@ -113,7 +150,7 @@ function parseRasterDataUrl(dataUrl: string): { contentType: string; body: Buffe
 export async function uploadReferenceImage(
   dataUrl: string,
   runId: string,
-  ops: ObjectStorageOps = s3Ops(loadObjectStorageConfig()),
+  ops: ObjectStorageOps = storageOpsFor(loadObjectStorageConfig()),
 ): Promise<UploadedReference> {
   const { contentType, body } = parseRasterDataUrl(dataUrl);
   const ext = RASTER_TYPES[contentType]!.ext;

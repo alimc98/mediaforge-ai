@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { loadObjectStorageConfig, uploadReferenceImage } from '@/lib/server/object-storage';
+import {
+  deriveRegion,
+  loadObjectStorageConfig,
+  resolveObjectStorageConfig,
+  uploadReferenceImage,
+} from '@/lib/server/object-storage';
 
 const PNG_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
@@ -14,6 +19,43 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+});
+
+describe('object storage settings from the app', () => {
+  it('derives the region from the endpoint host when no region is given', () => {
+    expect(deriveRegion('https://testsik.s3.ir-northwest1.arvanstorage.ir')).toBe('ir-northwest1');
+  });
+
+  it('builds a config from stored endpoint, bucket, and keys when env is empty', () => {
+    const config = resolveObjectStorageConfig({ NODE_ENV: 'test' } as NodeJS.ProcessEnv, {
+      endpoint: 'https://testsik.s3.ir-northwest1.arvanstorage.ir',
+      bucket: 'testsik',
+      accessKeyId: 'stored-access',
+      secretAccessKey: 'stored-secret',
+    });
+
+    expect(config).toEqual({
+      endpoint: 'https://testsik.s3.ir-northwest1.arvanstorage.ir',
+      region: 'ir-northwest1',
+      bucket: 'testsik',
+      accessKeyId: 'stored-access',
+      secretAccessKey: 'stored-secret',
+    });
+  });
+
+  it('lets environment variables override stored settings', () => {
+    const config = resolveObjectStorageConfig(
+      { ARVAN_S3_BUCKET: 'env-bucket' } as unknown as NodeJS.ProcessEnv,
+      {
+        endpoint: 'https://testsik.s3.ir-northwest1.arvanstorage.ir',
+        bucket: 'stored-bucket',
+        accessKeyId: 'stored-access',
+        secretAccessKey: 'stored-secret',
+      },
+    );
+
+    expect(config.bucket).toBe('env-bucket');
+  });
 });
 
 describe('object storage config', () => {

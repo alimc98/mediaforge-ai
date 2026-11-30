@@ -95,6 +95,28 @@ const providerPreferencesSchema = z.object({
   assistantModel: z.string().max(200).optional(),
 });
 
+export const arvanStorageSchema = z
+  .object({
+    endpoint: z
+      .string()
+      .url()
+      .max(300)
+      .refine((value) => value.startsWith('https://'), 'Endpoint must use https'),
+    bucket: z
+      .string()
+      .min(3)
+      .max(63)
+      .regex(/^[a-z0-9][a-z0-9.-]*[a-z0-9]$/),
+    region: z
+      .string()
+      .max(40)
+      .regex(/^[a-z0-9-]*$/)
+      .optional(),
+    accessKey: z.string().max(200).optional(),
+    secretKey: z.string().max(200).optional(),
+  })
+  .strict();
+
 export const settingsPatchSchema = z.object({
   theme: z.enum(['system', 'light', 'dark']).optional(),
   language: z.enum(['en', 'fa']).optional(),

@@ -6,7 +6,9 @@ const mocks = vi.hoisted(() => ({
   generateImage: vi.fn(),
   createGeneration: vi.fn(),
   s3DeleteOps: vi.fn(() => ({ deleteObject: vi.fn() })),
+  storageOpsFor: vi.fn(() => ({})),
   loadObjectStorageConfig: vi.fn(() => ({})),
+  loadArvanStorageConfig: vi.fn(() => ({})),
   deleteReferenceObjects: vi.fn(async () => undefined),
 }));
 
@@ -14,7 +16,12 @@ vi.mock('@/lib/server/object-storage', () => ({
   uploadReferenceImage: mocks.uploadReferenceImage,
   deleteReferenceObjects: mocks.deleteReferenceObjects,
   loadObjectStorageConfig: mocks.loadObjectStorageConfig,
+  storageOpsFor: mocks.storageOpsFor,
   s3DeleteOps: mocks.s3DeleteOps,
+}));
+
+vi.mock('@/lib/server/storage-settings', () => ({
+  loadArvanStorageConfig: mocks.loadArvanStorageConfig,
 }));
 
 import { uploadBananaAiReferences } from '@/lib/server/service';

@@ -50,6 +50,124 @@ type SettingsWriteVariables = {
   switchSnapshot?: SwitchSnapshot;
 };
 
+function ArvanStorageForm() {
+  const { t } = useI18n();
+  const queryClient = useQueryClient();
+  const { data } = useQuery({
+    queryKey: ['storage'],
+    queryFn: () => api.getStorage(),
+  });
+  const [endpoint, setEndpoint] = useState('');
+  const [bucket, setBucket] = useState('');
+  const [accessKey, setAccessKey] = useState('');
+  const [secretKey, setSecretKey] = useState('');
+  const loaded = useRef(false);
+
+  useEffect(() => {
+    if (!data || loaded.current) return;
+    loaded.current = true;
+    setEndpoint((current) => current || data.storage.endpoint);
+    setBucket((current) => current || data.storage.bucket);
+  }, [data]);
+
+  const save = useMutation({
+    mutationFn: () =>
+      api.saveStorage({
+        endpoint: endpoint.trim(),
+        bucket: bucket.trim(),
+        accessKey: accessKey.trim() || undefined,
+        secretKey: secretKey.trim() || undefined,
+      }),
+    onSuccess: (result) => {
+      setAccessKey('');
+      setSecretKey('');
+      queryClient.setQueryData(['storage'], result);
+      toast.success(t.settings.arvanSaved);
+    },
+    onError: (err) =>
+      toast.error(
+        t.settings.arvanSaveFailed,
+        err instanceof ClientApiError ? err.userMessage : undefined,
+      ),
+  });
+
+  const status = data?.storage;
+  return (
+    <Card className="space-y-3 p-4">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="font-medium">{t.settings.arvanTitle}</h3>
+        <Badge variant={status?.configured ? 'default' : 'outline'}>
+          {status?.configured ? t.settings.arvanConfigured : t.settings.arvanNotConfigured}
+        </Badge>
+      </div>
+      <p className="text-xs text-muted-foreground">{t.settings.arvanDescription}</p>
+      <div className="grid gap-3 md:grid-cols-2">
+        <div>
+          <Label htmlFor="arvan-endpoint" className="mb-1 block">
+            {t.settings.arvanEndpoint}
+          </Label>
+          <Input
+            id="arvan-endpoint"
+            dir="ltr"
+            value={endpoint}
+            onChange={(e) => setEndpoint(e.target.value)}
+            placeholder="https://bucket.s3.ir-northwest1.arvanstorage.ir"
+          />
+        </div>
+        <div>
+          <Label htmlFor="arvan-bucket" className="mb-1 block">
+            {t.settings.arvanBucket}
+          </Label>
+          <Input
+            id="arvan-bucket"
+            dir="ltr"
+            value={bucket}
+            onChange={(e) => setBucket(e.target.value)}
+          />
+        </div>
+        <div>
+          <Label htmlFor="arvan-access" className="mb-1 block">
+            {t.settings.arvanAccessKey}
+          </Label>
+          <Input
+            id="arvan-access"
+            dir="ltr"
+            type="password"
+            autoComplete="off"
+            value={accessKey}
+            onChange={(e) => setAccessKey(e.target.value)}
+            placeholder={status?.accessKeyHint ?? ''}
+          />
+        </div>
+        <div>
+          <Label htmlFor="arvan-secret" className="mb-1 block">
+            {t.settings.arvanSecretKey}
+          </Label>
+          <Input
+            id="arvan-secret"
+            dir="ltr"
+            type="password"
+            autoComplete="off"
+            value={secretKey}
+            onChange={(e) => setSecretKey(e.target.value)}
+            placeholder={status?.secretKeyHint ?? ''}
+          />
+        </div>
+      </div>
+      {(status?.accessKeyHint || status?.secretKeyHint) && (
+        <p className="text-xs text-muted-foreground">{t.settings.arvanKeySaved}</p>
+      )}
+      <Button
+        size="sm"
+        disabled={save.isPending || !endpoint.trim() || !bucket.trim()}
+        onClick={() => save.mutate()}
+      >
+        {t.common.save}
+      </Button>
+    </Card>
+  );
+}
+
 export default function SettingsPage() {
   const { t, language, setLanguage } = useI18n();
   const queryClient = useQueryClient();
@@ -653,6 +771,7 @@ export default function SettingsPage() {
           >
             {t.settings.clearCache}
           </Button>
+          <ArvanStorageForm />
         </Card>
       )}
 

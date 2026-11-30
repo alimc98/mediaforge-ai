@@ -403,6 +403,8 @@ export interface AppSettings {
   defaultQuality: Quality;
   autoEnhancePrompts: boolean;
   saveGenerationsAutomatically: boolean;
+  /** Non-secret Arvan storage settings. Access and secret keys live in the encrypted credential store. */
+  arvanStorage?: { endpoint: string; bucket: string; region: string };
   autoDownloadCompletedMedia: boolean;
   maxConcurrentJobs: number;
   pollingIntervalMs: number;

@@ -22,9 +22,10 @@ import type {
 } from '@/lib/providers/types';
 import { buildDedicatedImageRequest, buildChatImageRequest } from '@/lib/server/request-builder';
 import { credentialStore } from '@/lib/server/credentials';
+import { loadArvanStorageConfig } from '@/lib/server/storage-settings';
 import {
   deleteReferenceObjects,
-  loadObjectStorageConfig,
+  storageOpsFor,
   s3DeleteOps,
   uploadReferenceImage,
 } from '@/lib/server/object-storage';
@@ -523,7 +524,11 @@ export async function uploadBananaAiReferences(
 ): Promise<string[]> {
   const urls: string[] = [];
   for (const ref of references) {
-    const stored = await uploadReferenceImage(ref.url, runId);
+    const stored = await uploadReferenceImage(
+      ref.url,
+      runId,
+      storageOpsFor(loadArvanStorageConfig()),
+    );
     uploaded.push(stored.key);
     urls.push(stored.url);
   }
@@ -568,7 +573,7 @@ async function generateImageInner(
       bananaAiReferences = await uploadBananaAiReferences(input.referenceImages, hash, uploaded);
     }
   } catch (err) {
-    await deleteReferenceObjects(uploaded, s3DeleteOps(loadObjectStorageConfig())).catch(
+    await deleteReferenceObjects(uploaded, s3DeleteOps(loadArvanStorageConfig())).catch(
       () => undefined,
     );
     throw err;
@@ -615,7 +620,7 @@ async function generateImageInner(
       );
     } finally {
       if (uploaded.length > 0) {
-        await deleteReferenceObjects(uploaded, s3DeleteOps(loadObjectStorageConfig())).catch(
+        await deleteReferenceObjects(uploaded, s3DeleteOps(loadArvanStorageConfig())).catch(
           () => undefined,
         );
       }
@@ -804,7 +809,11 @@ export async function createVideoJob(input: VideoGenerationInput): Promise<Gener
     try {
       let firstFrameUrl: string | undefined;
       if (input.firstFrame) {
-        const stored = await uploadReferenceImage(input.firstFrame.url, runId);
+        const stored = await uploadReferenceImage(
+          input.firstFrame.url,
+          runId,
+          storageOpsFor(loadArvanStorageConfig()),
+        );
         uploaded.push(stored.key);
         firstFrameUrl = stored.url;
       }
@@ -815,7 +824,7 @@ export async function createVideoJob(input: VideoGenerationInput): Promise<Gener
       );
       bananaAiFrames = { firstFrameUrl, referenceUrls };
     } catch (err) {
-      await deleteReferenceObjects(uploaded, s3DeleteOps(loadObjectStorageConfig())).catch(
+      await deleteReferenceObjects(uploaded, s3DeleteOps(loadArvanStorageConfig())).catch(
         () => undefined,
       );
       throw err;
@@ -889,7 +898,7 @@ export async function createVideoJob(input: VideoGenerationInput): Promise<Gener
       },
     });
     if (uploaded.length > 0) {
-      await deleteReferenceObjects(uploaded, s3DeleteOps(loadObjectStorageConfig())).catch(
+      await deleteReferenceObjects(uploaded, s3DeleteOps(loadArvanStorageConfig())).catch(
         () => undefined,
       );
     }

@@ -26,6 +26,15 @@ import type {
 
 export const SETTINGS_WRITE_SCOPE = 'settings-write';
 
+export interface StorageStatus {
+  endpoint: string;
+  bucket: string;
+  region: string;
+  accessKeyHint: string | null;
+  secretKeyHint: string | null;
+  configured: boolean;
+}
+
 export class ClientApiError extends Error {
   readonly code: string;
   readonly userMessage: string;
@@ -239,6 +248,18 @@ export const api = {
     request<{ settings: AppSettings }>('/api/settings', {
       method: 'PATCH',
       body: JSON.stringify(patch),
+    }),
+  getStorage: () => request<{ storage: StorageStatus }>('/api/storage'),
+  saveStorage: (input: {
+    endpoint: string;
+    bucket: string;
+    region?: string;
+    accessKey?: string;
+    secretKey?: string;
+  }) =>
+    request<{ storage: StorageStatus }>('/api/storage', {
+      method: 'PUT',
+      body: JSON.stringify(input),
     }),
 
   // ── API key ─────────────────────────────────────────────────────────────
