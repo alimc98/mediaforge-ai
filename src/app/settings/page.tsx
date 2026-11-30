@@ -273,6 +273,7 @@ export default function SettingsPage() {
   const patch = (p: Partial<AppSettings>) => patchMutation.mutate({ patch: p });
   const providers = providersData?.providers ?? [];
   const builtInProviders = providers.filter((provider) => provider.builtIn);
+  const builtInIsActive = builtInProviders.some((provider) => provider.id === activeProviderId);
   const customProviders = providers.filter((provider) => !provider.builtIn);
   const selectProvider = (providerId: string) => {
     if (!local || providerId === displayedProviderId) return;
@@ -474,7 +475,7 @@ export default function SettingsPage() {
                     type="button"
                     role="radio"
                     aria-checked={isActive}
-                    tabIndex={isActive ? 0 : -1}
+                    tabIndex={isActive || (!builtInIsActive && index === 0) ? 0 : -1}
                     title={isActive ? t.providers.active : t.providers.switch}
                     onClick={() => selectProvider(provider.id)}
                     onKeyDown={(event) => handleProviderKeyDown(event, index)}

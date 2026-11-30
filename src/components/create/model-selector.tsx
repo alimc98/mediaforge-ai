@@ -11,7 +11,7 @@ import { useI18n } from '@/lib/i18n';
 import { api } from '@/lib/client/api';
 import { getProviderModels } from '@/lib/client/provider-models';
 import { useUiStore } from '@/stores/ui-store';
-import { estimateImageCost, videoPerSecondFrom } from '@/lib/pricing';
+import { bananaAiVideoPerSecondToman, estimateImageCost, videoPerSecondFrom } from '@/lib/pricing';
 import { Dialog } from '@/components/ui/dialog';
 import { Badge, Button, Input } from '@/components/ui/primitives';
 import type { ModelCapabilities } from '@/lib/types';
@@ -157,6 +157,14 @@ export function ModelSelector({
                     {m.supportsSeed && <Badge variant="outline">{t.models.seed}</Badge>}
                     {(() => {
                       if (m.isVideoModel) {
+                        const bananaPerSec = bananaAiVideoPerSecondToman(m);
+                        if (bananaPerSec !== undefined) {
+                          return (
+                            <Badge variant="secondary">
+                              {formatCost(bananaPerSec, 'IRT')}/{t.common.seconds}
+                            </Badge>
+                          );
+                        }
                         const perSec = videoPerSecondFrom(m);
                         return perSec !== undefined ? (
                           <Badge variant="secondary">
@@ -167,7 +175,7 @@ export function ModelSelector({
                       const est = estimateImageCost(m, { n: 1 });
                       return est.amount !== undefined ? (
                         <Badge variant="secondary">
-                          ≈{formatCost(est.amount)} {t.models.perImage}
+                          ≈{formatCost(est.amount, est.currency)} {t.models.perImage}
                         </Badge>
                       ) : null;
                     })()}

@@ -13,7 +13,7 @@ import { api, ClientApiError } from '@/lib/client/api';
 import { getProviderModels, reconcileProviderChanged } from '@/lib/client/provider-models';
 import { useUiStore } from '@/stores/ui-store';
 import { toast } from '@/stores/toast-store';
-import { estimateImageCost, videoPerSecondFrom } from '@/lib/pricing';
+import { bananaAiVideoPerSecondToman, estimateImageCost, videoPerSecondFrom } from '@/lib/pricing';
 import { Badge, Button, Card, EmptyState, Input, Skeleton } from '@/components/ui/primitives';
 import { Dialog } from '@/components/ui/dialog';
 import type { ModelCapabilities } from '@/lib/types';
@@ -196,7 +196,16 @@ export default function ModelsPage() {
               </div>
               {(() => {
                 if (m.isVideoModel) {
+                  const bananaPerSec = bananaAiVideoPerSecondToman(m);
                   const perSec = videoPerSecondFrom(m);
+                  if (bananaPerSec !== undefined) {
+                    return (
+                      <p className="mt-2 text-xs text-muted-foreground">
+                        {formatCost(bananaPerSec, 'IRT')} / {t.common.seconds} (
+                        {t.common.estimated.toLowerCase()})
+                      </p>
+                    );
+                  }
                   return perSec !== undefined ? (
                     <p className="mt-2 text-xs text-muted-foreground">
                       {formatCost(perSec)} / {t.common.seconds} ({t.common.estimated.toLowerCase()})
@@ -206,7 +215,7 @@ export default function ModelsPage() {
                 const est = estimateImageCost(m, { n: 1 });
                 return est.amount !== undefined ? (
                   <p className="mt-2 text-xs text-muted-foreground">
-                    ≈{formatCost(est.amount)} {t.models.perImage}
+                    ≈{formatCost(est.amount, est.currency)} {t.models.perImage}
                   </p>
                 ) : null;
               })()}

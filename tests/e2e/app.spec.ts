@@ -168,7 +168,7 @@ test.describe('MediaForge AI', () => {
       const apx24 = providerGroup.getByRole('radio', { name: /APX24/ });
 
       await expect(providerGroup).toBeVisible();
-      await expect(providerGroup.getByRole('radio')).toHaveCount(3);
+      await expect(providerGroup.getByRole('radio')).toHaveCount(4);
       await expect(openRouter).toBeVisible();
       await expect(apx24).toBeVisible();
       await expect(providerGroup.getByRole('radio', { name: /Hormouz/ })).toBeVisible();
@@ -214,13 +214,24 @@ test.describe('MediaForge AI', () => {
       await expect(openRouter).toHaveAttribute('aria-checked', 'true');
       await expect(apx24).toHaveAttribute('aria-checked', 'false');
 
-      const hormouz = providerGroup.getByRole('radio', { name: /Hormouz/ });
+      const bananaai = providerGroup.getByRole('radio', { name: /BananaAI/ });
       await page.keyboard.press('End');
-      await expect(hormouz).toBeFocused();
-      await expect(hormouz).toHaveAttribute('aria-checked', 'true');
+      await expect(bananaai).toBeFocused();
+      await expect(bananaai).toHaveAttribute('aria-checked', 'true');
       await expect(openRouter).toHaveAttribute('aria-checked', 'false');
 
       await page.keyboard.press('ArrowLeft');
+      const hormouz = providerGroup.getByRole('radio', { name: /Hormouz/ });
+      await expect(hormouz).toBeFocused();
+      await expect(hormouz).toHaveAttribute('aria-checked', 'true');
+      await expect(bananaai).toHaveAttribute('aria-checked', 'false');
+
+      await page.keyboard.press('Home');
+      await expect(openRouter).toBeFocused();
+      await expect(openRouter).toHaveAttribute('aria-checked', 'true');
+      await expect(apx24).toHaveAttribute('aria-checked', 'false');
+
+      await page.keyboard.press('ArrowRight');
       await expect(apx24).toBeFocused();
       await expect(apx24).toHaveAttribute('aria-checked', 'true');
       await expect(providerGroup.locator('[role="radio"][aria-checked="true"]')).toHaveCount(1);
@@ -268,9 +279,9 @@ test.describe('MediaForge AI', () => {
       await page.locator('form').getByRole('button', { name: 'Add custom provider' }).click();
       await createResponse;
 
-      // 4. Custom providers are listed separately from the three built-in radios; exactly one provider stays active (OpenRouter)
+      // 4. Custom providers are listed separately from the four built-in radios; exactly one provider stays active (OpenRouter)
       const providerGroup = page.getByRole('radiogroup', { name: 'API providers' });
-      await expect(providerGroup.getByRole('radio')).toHaveCount(3);
+      await expect(providerGroup.getByRole('radio')).toHaveCount(4);
       const openRouterRadio = providerGroup.getByRole('radio', { name: /OpenRouter/ });
       const apx24Radio = providerGroup.getByRole('radio', { name: /APX24/ });
       await expect(openRouterRadio).toHaveAttribute('aria-checked', 'true');
@@ -341,9 +352,9 @@ test.describe('MediaForge AI', () => {
       );
       await page.getByRole('button', { name: 'Delete', exact: true }).click();
       await deleteResponse;
-      // Assert custom provider disappears from its list and built-in radios stay at three
+      // Assert custom provider disappears from its list and built-in radios stay at four
       await expect(page.getByTestId(`delete-custom-${customProviderId}`)).not.toBeVisible();
-      await expect(providerGroup.getByRole('radio')).toHaveCount(3);
+      await expect(providerGroup.getByRole('radio')).toHaveCount(4);
 
       // 9. Verify mock image generation still succeeds after cleanup
       await page.goto('/create?type=text-to-image');

@@ -1,9 +1,9 @@
 'use client';
 
 /**
- * i18n provider + hook. Language is stored in the app settings (server DB)
- * and mirrored in localStorage for instant first paint. Persian sets
- * dir="rtl" on <html>.
+ * i18n provider + hook. Language is mirrored in localStorage for instant
+ * first paint and persisted by the Settings page's ordered writer. Persian
+ * sets dir="rtl" on <html>.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { Language } from '@/lib/types';
@@ -43,12 +43,6 @@ export function I18nProvider({
   const setLanguage = useCallback((lang: Language) => {
     setLanguageState(lang);
     window.localStorage.setItem('mf-language', lang);
-    // Persist to server settings (fire-and-forget)
-    void fetch('/api/settings', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ language: lang }),
-    });
   }, []);
 
   const value = useMemo<I18nContextValue>(
