@@ -91,7 +91,7 @@ class LocalMediaStorage implements MediaStorage {
       const abs = safeJoin(getMediaDir(), filePath);
       return fs.readFileSync(abs);
     } catch {
-      throw new AppError('not_found', `Media not found: ${filePath}`, 404);
+      throw new AppError('not_found', 'Media file not found', 404);
     }
   }
 
