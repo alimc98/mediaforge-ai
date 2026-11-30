@@ -3,7 +3,7 @@ node_modules/
 out/
 dist-electron/
 .data/
-media/
+/media/
 .env
 .env.local
 .env*.local
