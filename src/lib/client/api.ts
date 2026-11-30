@@ -17,6 +17,14 @@ import type {
   PromptTemplate,
   UsageRecord,
 } from '@/lib/types';
+import type {
+  CustomProviderInput,
+  CustomProviderPatch,
+  ProviderDefinition,
+  ProviderSummary,
+} from '@/lib/providers/types';
+
+export const SETTINGS_WRITE_SCOPE = 'settings-write';
 
 export class ClientApiError extends Error {
   readonly code: string;
@@ -24,7 +32,10 @@ export class ClientApiError extends Error {
   readonly retryable: boolean;
   readonly status: number;
 
-  constructor(status: number, body: { error?: { code: string; message: string; userMessage: string; retryable: boolean } }) {
+  constructor(
+    status: number,
+    body: { error?: { code: string; message: string; userMessage: string; retryable: boolean } },
+  ) {
     super(body.error?.message ?? `Request failed (${status})`);
     this.name = 'ClientApiError';
     this.status = status;
@@ -34,13 +45,35 @@ export class ClientApiError extends Error {
   }
 }
 
+export function isProviderChangedError(error: unknown): error is ClientApiError {
+  return error instanceof ClientApiError && error.code === 'provider_changed';
+}
+
+function assertExpectedProvider(expectedProviderId: string | undefined, actualProviderId: string) {
+  if (expectedProviderId && actualProviderId !== expectedProviderId) {
+    throw new ClientApiError(409, {
+      error: {
+        code: 'provider_changed',
+        message: `Expected provider ${expectedProviderId}, received ${actualProviderId}`,
+        userMessage: 'The active API provider changed. Open Settings and try again.',
+        retryable: false,
+      },
+    });
+  }
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(path, {
     ...init,
-    headers: { 'Content-Type': 'application/json', ...(init.headers as Record<string, string> | undefined) },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init.headers as Record<string, string> | undefined),
+    },
   });
   if (!res.ok) {
-    let body: { error?: { code: string; message: string; userMessage: string; retryable: boolean } } = {};
+    let body: {
+      error?: { code: string; message: string; userMessage: string; retryable: boolean };
+    } = {};
     try {
       body = (await res.json()) as typeof body;
     } catch {
@@ -51,24 +84,104 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (await res.json()) as T;
 }
 
+function apiKeyPath(providerId?: string): string {
+  return providerId ? `/api/apikey?providerId=${encodeURIComponent(providerId)}` : '/api/apikey';
+}
+
+async function setApiKeyRequest(
+  providerId: string,
+  apiKey: string,
+): Promise<{ state: ApiKeyState }>;
+async function setApiKeyRequest(apiKey: string): Promise<{ state: ApiKeyState }>;
+async function setApiKeyRequest(
+  providerIdOrApiKey: string,
+  apiKey?: string,
+): Promise<{ state: ApiKeyState }> {
+  const providerFirst = arguments.length === 2;
+  const body = providerFirst
+    ? { ...(providerIdOrApiKey ? { providerId: providerIdOrApiKey } : {}), apiKey: apiKey! }
+    : { apiKey: providerIdOrApiKey };
+  return request<{ state: ApiKeyState }>('/api/apikey', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
 export const api = {
   // ── Models ──────────────────────────────────────────────────────────────
-  getModels: (refresh = false) =>
-    request<{
+  getModels: async (refresh = false, providerId?: string) => {
+    const params = new URLSearchParams();
+    if (refresh) params.set('refresh', '1');
+    if (providerId) params.set('providerId', providerId);
+    const query = params.toString();
+    const data = await request<{
+      providerId: string;
       mockMode: boolean;
       fetchedAt: string;
-      lastSync: { syncedAt: string; imageCount: number; videoCount: number; chatCount: number; durationMs: number; trigger: string } | null;
+      lastSync: {
+        syncedAt: string;
+        imageCount: number;
+        videoCount: number;
+        chatCount: number;
+        durationMs: number;
+        trigger: string;
+      } | null;
       count: number;
       capabilities: ModelCapabilities[];
-    }>(`/api/models${refresh ? '?refresh=1' : ''}`),
+    }>(`/api/models${query ? `?${query}` : ''}`);
+    assertExpectedProvider(providerId, data.providerId);
+    return data;
+  },
 
-  syncModels: () =>
+  syncModels: async (providerId?: string) => {
+    const query = providerId ? `?providerId=${encodeURIComponent(providerId)}` : '';
+    const data = await request<{
+      providerId: string;
+      sync: {
+        syncedAt: string;
+        imageCount: number;
+        videoCount: number;
+        chatCount: number;
+        durationMs: number;
+        trigger: string;
+      };
+      previous: {
+        syncedAt: string;
+        imageCount: number;
+        videoCount: number;
+        chatCount: number;
+        durationMs: number;
+        trigger: string;
+      } | null;
+    }>(`/api/models/sync${query}`, { method: 'POST' });
+    assertExpectedProvider(providerId, data.providerId);
+    return data;
+  },
+
+  // ── Providers ───────────────────────────────────────────────────────────────
+  getProviders: () =>
     request<{
-      sync: { syncedAt: string; imageCount: number; videoCount: number; chatCount: number; durationMs: number; trigger: string };
-    }>('/api/models/sync', { method: 'POST' }),
+      providers: ProviderSummary[];
+      activeProviderId: string;
+      mockMode: boolean;
+    }>('/api/providers'),
 
-  getAppVersion: () =>
-    request<AppVersionInfo>('/api/app-version'),
+  createCustomProvider: (body: CustomProviderInput) =>
+    request<{ provider: ProviderDefinition }>('/api/providers', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  updateCustomProvider: (id: string, body: CustomProviderPatch) =>
+    request<{ provider: ProviderDefinition }>(`/api/providers/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+
+  deleteCustomProvider: (id: string) =>
+    request<{ ok: true }>(`/api/providers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  getAppVersion: () => request<AppVersionInfo>('/api/app-version'),
 
   // ── Generation ──────────────────────────────────────────────────────────
   generateImage: (body: Record<string, unknown>) =>
@@ -112,11 +225,13 @@ export const api = {
 
   // ── History ─────────────────────────────────────────────────────────────
   getHistory: () => request<{ generations: Generation[] }>('/api/history'),
-  deleteGeneration: (id: string) => request<{ ok: boolean }>(`/api/history?id=${id}`, { method: 'DELETE' }),
+  deleteGeneration: (id: string) =>
+    request<{ ok: boolean }>(`/api/history?id=${id}`, { method: 'DELETE' }),
   clearHistory: () => request<{ ok: boolean }>('/api/history?all=1', { method: 'DELETE' }),
-  getPromptHistory: () => request<{ prompts: Array<{ id: string; prompt: string; createdAt: string }> }>(
-    '/api/history?kind=prompts',
-  ),
+  getPromptHistory: () =>
+    request<{ prompts: Array<{ id: string; prompt: string; createdAt: string }> }>(
+      '/api/history?kind=prompts',
+    ),
 
   // ── Settings ────────────────────────────────────────────────────────────
   getSettings: () => request<{ settings: AppSettings; mockMode: boolean }>('/api/settings'),
@@ -127,33 +242,53 @@ export const api = {
     }),
 
   // ── API key ─────────────────────────────────────────────────────────────
-  getApiKeyState: () => request<{ state: ApiKeyState; mockMode: boolean }>('/api/apikey'),
-  setApiKey: (apiKey: string) =>
-    request<{ state: ApiKeyState }>('/api/apikey', {
-      method: 'POST',
-      body: JSON.stringify({ apiKey }),
+  getApiKeyState: (providerId?: string) =>
+    request<{ state: ApiKeyState; mockMode: boolean }>(apiKeyPath(providerId)),
+
+  setApiKey: setApiKeyRequest,
+
+  validateApiKey: (providerId?: string) =>
+    request<{ valid: boolean; label?: string }>(apiKeyPath(providerId), {
+      method: 'PUT',
     }),
-  validateApiKey: () => request<{ valid: boolean; label?: string }>('/api/apikey', { method: 'PUT' }),
-  removeApiKey: () => request<{ state: ApiKeyState }>('/api/apikey', { method: 'DELETE' }),
+
+  removeApiKey: (providerId?: string) =>
+    request<{ state: ApiKeyState }>(apiKeyPath(providerId), {
+      method: 'DELETE',
+    }),
 
   // ── Prompts ─────────────────────────────────────────────────────────────
-  enhancePrompt: (body: { prompt: string; kind: 'image' | 'video'; action: string; targetLanguage?: string }) =>
+  enhancePrompt: (body: {
+    prompt: string;
+    kind: 'image' | 'video';
+    action: string;
+    targetLanguage?: string;
+  }) =>
     request<PromptEnhancement>('/api/prompts/enhance', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
   getPromptTemplates: () => request<{ prompts: PromptTemplate[] }>('/api/prompts'),
-  createPromptTemplate: (body: { title: string; content: string; category: string; tags: string[] }) =>
+  createPromptTemplate: (body: {
+    title: string;
+    content: string;
+    category: string;
+    tags: string[];
+  }) =>
     request<{ prompt: PromptTemplate }>('/api/prompts', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  updatePromptTemplate: (id: string, body: { title: string; content: string; category: string; tags: string[] }) =>
+  updatePromptTemplate: (
+    id: string,
+    body: { title: string; content: string; category: string; tags: string[] },
+  ) =>
     request<{ prompt: PromptTemplate }>(`/api/prompts/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(body),
     }),
-  deletePromptTemplate: (id: string) => request<{ ok: boolean }>(`/api/prompts?id=${id}`, { method: 'DELETE' }),
+  deletePromptTemplate: (id: string) =>
+    request<{ ok: boolean }>(`/api/prompts?id=${id}`, { method: 'DELETE' }),
 
   // ── Usage ───────────────────────────────────────────────────────────────
   getUsage: () =>

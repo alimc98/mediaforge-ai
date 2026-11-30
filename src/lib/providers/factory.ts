@@ -1,6 +1,7 @@
 import { OpenRouterClient } from '@/lib/openrouter/client';
 import { OpenRouterProviderAdapter } from '@/lib/providers/openrouter-adapter';
 import { HormouzAdapter } from '@/lib/providers/hormouz-adapter';
+import { BananaAiAdapter } from '@/lib/providers/bananaai-adapter';
 import { OpenAICompatibleAdapter } from '@/lib/providers/openai-compatible-adapter';
 import type { ProviderClient, ProviderDefinition } from '@/lib/providers/types';
 import { AppError } from '@/lib/server/errors';
@@ -24,6 +25,9 @@ export function createProviderClient(
   }
   if (definition.kind === 'hormouz' && definition.builtIn) {
     return new HormouzAdapter(apiKey, definition);
+  }
+  if (definition.kind === 'bananaai' && definition.builtIn) {
+    return new BananaAiAdapter(apiKey, definition);
   }
   if (definition.kind === 'openai-compatible' && !definition.builtIn) {
     const client = new OpenRouterClient(apiKey, definition.baseUrl, ssrfSafeFetch);

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 64" fill="none">
+  <path d="M24 4 44 52H34L30.8 42H17.2L14 52H4L24 4Zm8.2 26L24 14l-8.2 16h16.4Z" fill="#A78BFA"/>
+  <path d="m37 52 7-14h10l7 14H51l-3.8-8h-7.4L37 52Z" fill="#FCFCFE"/>
+  <text x="72" y="45" fill="#FCFCFE" font-family="Arial, Helvetica, sans-serif" font-size="36" font-weight="700" letter-spacing="2">APX24</text>
+</svg>

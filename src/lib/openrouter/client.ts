@@ -25,12 +25,17 @@ import type {
 } from '@/lib/types';
 import { AppError } from '@/lib/server/errors';
 import { logger } from '@/lib/server/logger';
-import { mapCreateResponse, mapPollResponse, nextContentUrl, type OpenRouterVideoCreateResponse } from '@/lib/openrouter/video-contract';
+import type { FetchImplementation } from '@/lib/providers/types';
+import {
+  mapCreateResponse,
+  mapPollResponse,
+  nextContentUrl,
+  type OpenRouterVideoCreateResponse,
+} from '@/lib/openrouter/video-contract';
 
 export const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
 
-/** Assistant/orchestration model used for prompt intelligence. */
-export const ASSISTANT_MODEL = process.env.ASSISTANT_MODEL ?? 'z-ai/glm-5.3-flash';
+const MAX_JSON_RESPONSE_BYTES = 16 * 1024 * 1024;
 
 export interface OpenRouterUsage {
   prompt_tokens?: number;
@@ -66,13 +71,29 @@ export interface VideoJobStatus {
 
 export class OpenRouterClient {
   private apiKey: string;
+  private readonly baseUrl: string;
 
-  constructor(apiKey: string) {
+  constructor(
+    apiKey: string,
+    baseUrl = OPENROUTER_BASE_URL,
+    private readonly fetchImpl: FetchImplementation = fetch,
+  ) {
     if (!apiKey) throw new AppError('missing_api_key', 'OpenRouter API key is not configured', 401);
     this.apiKey = apiKey;
+    this.baseUrl = baseUrl;
   }
 
-  private async request<T>(
+  // Exposed for provider adapters
+  protected getBaseUrl(): string {
+    return this.baseUrl;
+  }
+
+  protected getApiKey(): string {
+    return this.apiKey;
+  }
+
+  // Exposed for provider adapters to make authenticated requests
+  protected async request<T>(
     path: string,
     init: RequestInit & { timeoutMs?: number } = {},
   ): Promise<T> {
@@ -82,19 +103,21 @@ export class OpenRouterClient {
 
     let res: Response;
     try {
-      res = await fetch(`${OPENROUTER_BASE_URL}${path}`, {
+      res = await this.fetchImpl(`${this.baseUrl}${path}`, {
         ...rest,
+        redirect: 'manual',
+        maxBytes: MAX_JSON_RESPONSE_BYTES,
         signal: controller.signal,
         headers: {
           Authorization: `Bearer ${this.apiKey}`,
           'Content-Type': 'application/json',
-          // Optional attribution headers (recommended by OpenRouter)
           'HTTP-Referer': process.env.APP_URL ?? 'http://localhost:3000',
           'X-Title': 'MediaForge AI',
           ...(rest.headers as Record<string, string> | undefined),
         },
       });
     } catch (err) {
+      if (err instanceof AppError) throw err;
       if (err instanceof Error && err.name === 'AbortError') {
         throw AppError.timeout(`Request to ${path} timed out after ${timeoutMs}ms`);
       }
@@ -175,7 +198,12 @@ export class OpenRouterClient {
 
   // ── API key validation ────────────────────────────────────────────────────
 
-  async validateApiKey(): Promise<{ valid: boolean; label?: string; usage?: number; limit?: number }> {
+  async validateApiKey(): Promise<{
+    valid: boolean;
+    label?: string;
+    usage?: number;
+    limit?: number;
+  }> {
     try {
       const data = await this.request<{
         data?: { label?: string; usage?: number; limit?: number };
@@ -187,7 +215,10 @@ export class OpenRouterClient {
         limit: data.data?.limit,
       };
     } catch (err) {
-      if (err instanceof AppError && (err.code === 'invalid_api_key' || err.code === 'missing_api_key')) {
+      if (
+        err instanceof AppError &&
+        (err.code === 'invalid_api_key' || err.code === 'missing_api_key')
+      ) {
         return { valid: false };
       }
       throw err;
@@ -200,8 +231,16 @@ export class OpenRouterClient {
     messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
     opts: { model?: string; temperature?: number; maxTokens?: number } = {},
   ): Promise<{ text: string; usage?: OpenRouterUsage }> {
+    const model = opts.model?.trim();
+    if (!model) {
+      throw new AppError(
+        'assistant_model_required',
+        'Text completion requires an explicit model',
+        400,
+      );
+    }
     const body = {
-      model: opts.model ?? ASSISTANT_MODEL,
+      model,
       messages,
       temperature: opts.temperature ?? 0.7,
       max_tokens: opts.maxTokens ?? 2048,
@@ -226,7 +265,10 @@ export class OpenRouterClient {
    * this method is called — this method only performs the HTTP call and
    * parses the response. No secrets are logged.
    */
-  async generateImageWithBody(modelId: string, body: Record<string, unknown>): Promise<ImageGenerationResult> {
+  async generateImageWithBody(
+    modelId: string,
+    body: Record<string, unknown>,
+  ): Promise<ImageGenerationResult> {
     logger.info('openrouter.images_generation', { model: modelId });
 
     const data = await this.request<{
@@ -240,7 +282,9 @@ export class OpenRouterClient {
 
     const images: GeneratedImage[] = [];
     for (const item of data.data ?? []) {
-      const url = item.url ?? (item.b64_json ? `data:image/png;base64,${item.b64_json}` : item.image_url?.url);
+      const url =
+        item.url ??
+        (item.b64_json ? `data:image/png;base64,${item.b64_json}` : item.image_url?.url);
       if (url) images.push({ url });
     }
 
@@ -261,7 +305,10 @@ export class OpenRouterClient {
    * with multimodal content parts + modalities) is built and validated by
    * the request-builder; this method performs the HTTP call.
    */
-  async generateChatImageWithBody(modelId: string, body: Record<string, unknown>): Promise<ImageGenerationResult> {
+  async generateChatImageWithBody(
+    modelId: string,
+    body: Record<string, unknown>,
+  ): Promise<ImageGenerationResult> {
     logger.info('openrouter.chat_image', { model: modelId });
 
     const data = await this.request<{
@@ -317,12 +364,24 @@ export class OpenRouterClient {
     // per the official OpenAPI contract — legacy first_frame_image /
     // last_frame_image / reference_images fields are NOT part of the API and
     // were silently ignored, making i2v behave like t2v.
-    const frameImages: Array<{ type: 'image_url'; image_url: { url: string }; frame_type: 'first_frame' | 'last_frame' }> = [];
+    const frameImages: Array<{
+      type: 'image_url';
+      image_url: { url: string };
+      frame_type: 'first_frame' | 'last_frame';
+    }> = [];
     if (req.firstFrame) {
-      frameImages.push({ type: 'image_url', image_url: { url: req.firstFrame.url }, frame_type: 'first_frame' });
+      frameImages.push({
+        type: 'image_url',
+        image_url: { url: req.firstFrame.url },
+        frame_type: 'first_frame',
+      });
     }
     if (req.lastFrame) {
-      frameImages.push({ type: 'image_url', image_url: { url: req.lastFrame.url }, frame_type: 'last_frame' });
+      frameImages.push({
+        type: 'image_url',
+        image_url: { url: req.lastFrame.url },
+        frame_type: 'last_frame',
+      });
     }
     if (frameImages.length > 0) body.frame_images = frameImages;
     if (req.referenceImages?.length) {
@@ -363,7 +422,11 @@ export class OpenRouterClient {
 
     const mapped = mapPollResponse(data);
     if (mapped.cost !== undefined) {
-      logger.info('openrouter.video_job_polled', { jobId, status: mapped.status, cost: mapped.cost });
+      logger.info('openrouter.video_job_polled', {
+        jobId,
+        status: mapped.status,
+        cost: mapped.cost,
+      });
     }
     return mapped;
   }
@@ -376,7 +439,10 @@ export class OpenRouterClient {
    * the SAME resource through OpenRouter's authenticated streaming endpoint
    * GET /videos/{jobId}/content (index = position within unsigned_urls).
    */
-  async downloadVideo(url: string, opts: { providerJobId?: string; index?: number } = {}): Promise<Buffer> {
+  async downloadVideo(
+    url: string,
+    opts: { providerJobId?: string; index?: number } = {},
+  ): Promise<Buffer> {
     try {
       return await this.downloadVideoRaw(url);
     } catch (err) {
@@ -399,14 +465,15 @@ export class OpenRouterClient {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 300_000);
     try {
-      const res = await fetch(url, { signal: controller.signal });
+      const res = await this.fetchImpl(url, { signal: controller.signal });
       if (!res.ok) throw AppError.fromHttpStatus(res.status, 'video-download', '');
       const buf = Buffer.from(await res.arrayBuffer());
       if (buf.length === 0) throw new AppError('empty_media', 'Downloaded video is empty', 502);
       return buf;
     } catch (err) {
       if (err instanceof AppError) throw err;
-      if (err instanceof Error && err.name === 'AbortError') throw AppError.timeout('Video download timed out');
+      if (err instanceof Error && err.name === 'AbortError')
+        throw AppError.timeout('Video download timed out');
       throw AppError.network(err instanceof Error ? err.message : 'Video download failed');
     } finally {
       clearTimeout(timer);
@@ -424,17 +491,15 @@ export class OpenRouterClient {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 300_000);
     try {
-      const res = await fetch(
-        `${OPENROUTER_BASE_URL}${nextContentUrl(jobId, index)}`,
-        {
-          signal: controller.signal,
-          headers: {
-            Authorization: `Bearer ${this.apiKey}`,
-            'HTTP-Referer': process.env.APP_URL ?? 'http://localhost:3000',
-            'X-Title': 'MediaForge AI',
-          },
+      const res = await this.fetchImpl(`${this.baseUrl}${nextContentUrl(jobId, index)}`, {
+        redirect: 'manual',
+        signal: controller.signal,
+        headers: {
+          Authorization: `Bearer ${this.apiKey}`,
+          'HTTP-Referer': process.env.APP_URL ?? 'http://localhost:3000',
+          'X-Title': 'MediaForge AI',
         },
-      );
+      });
       if (!res.ok) {
         const bodyText = await res.text().catch(() => '');
         throw AppError.fromHttpStatus(res.status, 'video-content', bodyText);
@@ -444,7 +509,8 @@ export class OpenRouterClient {
       return buf;
     } catch (err) {
       if (err instanceof AppError) throw err;
-      if (err instanceof Error && err.name === 'AbortError') throw AppError.timeout('Video content fetch timed out');
+      if (err instanceof Error && err.name === 'AbortError')
+        throw AppError.timeout('Video content fetch timed out');
       throw AppError.network(err instanceof Error ? err.message : 'Video content fetch failed');
     } finally {
       clearTimeout(timer);

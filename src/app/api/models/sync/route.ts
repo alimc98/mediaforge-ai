@@ -1,5 +1,6 @@
 import { syncModels, getLastSync } from '@/lib/server/service';
-import { jsonOk, withApiHandler } from '@/lib/server/api-helpers';
+import { jsonOk, resolveExpectedProvider, withApiHandler } from '@/lib/server/api-helpers';
+import { settingsRepo } from '@/lib/server/db';
 
 export const dynamic = 'force-dynamic';
 
@@ -9,16 +10,20 @@ export const dynamic = 'force-dynamic';
  * and return the sync summary. Model sync is independent of application
  * updates — no rebuild is needed when OpenRouter changes its catalog.
  */
-export async function POST() {
+export async function POST(request: Request) {
   return withApiHandler(async () => {
-    const meta = await syncModels('manual');
-    return jsonOk({ sync: meta, previous: getLastSync() });
+    const activeProviderId = settingsRepo.get().activeProviderId;
+    const providerId = resolveExpectedProvider(request, activeProviderId);
+    const meta = await syncModels('manual', providerId);
+    return jsonOk({ providerId, sync: meta, previous: getLastSync(providerId) });
   });
 }
 
-/** GET /api/models/sync — last sync metadata. */
-export async function GET() {
+/** GET /api/models/sync — last sync metadata for the active provider. */
+export async function GET(request: Request) {
   return withApiHandler(async () => {
-    return jsonOk({ sync: getLastSync() });
+    const activeProviderId = settingsRepo.get().activeProviderId;
+    const providerId = resolveExpectedProvider(request, activeProviderId);
+    return jsonOk({ providerId, sync: getLastSync(providerId) });
   });
 }

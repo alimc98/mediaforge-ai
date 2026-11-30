@@ -33,10 +33,22 @@ export const HORMOUZ_PROVIDER: ProviderDefinition = Object.freeze({
   configVersion: 1,
 });
 
+export const BANANAAI_PROVIDER: ProviderDefinition = Object.freeze({
+  id: 'bananaai',
+  name: 'BananaAI',
+  kind: 'bananaai',
+  baseUrl: 'https://api.bananaai.ir/api/v1',
+  builtIn: true,
+  logo: '/providers/bananaai.svg',
+  videoContract: 'bananaai',
+  configVersion: 1,
+});
+
 const PROVIDERS: readonly ProviderDefinition[] = Object.freeze([
   OPENROUTER_PROVIDER,
   APX24_PROVIDER,
   HORMOUZ_PROVIDER,
+  BANANAAI_PROVIDER,
 ]);
 const PROVIDER_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 

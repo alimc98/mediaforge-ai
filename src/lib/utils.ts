@@ -6,12 +6,13 @@ export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs));
 }
 
-/** Format a USD estimate for display. */
-export function formatCost(usd: number | undefined): string {
-  if (usd === undefined) return '—';
-  if (usd < 0.01) return `$${usd.toFixed(4)}`;
-  if (usd < 1) return `$${usd.toFixed(3)}`;
-  return `$${usd.toFixed(2)}`;
+/** Format a cost estimate for display. USD by default; IRT renders as Toman. */
+export function formatCost(amount: number | undefined, currency: 'USD' | 'IRT' = 'USD'): string {
+  if (amount === undefined) return '—';
+  if (currency === 'IRT') return `${Math.round(amount).toLocaleString('fa-IR')} تومان`;
+  if (amount < 0.01) return `$${amount.toFixed(4)}`;
+  if (amount < 1) return `$${amount.toFixed(3)}`;
+  return `$${amount.toFixed(2)}`;
 }
 
 /** Format milliseconds as a compact duration. */
@@ -55,7 +56,10 @@ export function truncate(text: string, max: number): string {
 }
 
 /** Debounce helper for search inputs. */
-export function debounce<A extends unknown[]>(fn: (...args: A) => void, ms: number): (...args: A) => void {
+export function debounce<A extends unknown[]>(
+  fn: (...args: A) => void,
+  ms: number,
+): (...args: A) => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   return (...args: A) => {
     clearTimeout(timer);

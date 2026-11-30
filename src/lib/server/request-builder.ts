@@ -105,13 +105,21 @@ const PARAM_TO_REQUEST: Record<string, string> = {
  *   - provider passthrough: provider.options[provider_slug]
  *   - every other field only when a descriptor declares it.
  */
-export function buildDedicatedImageRequest(caps: ModelCapabilities, input: ImageGenerationInput): BuiltRequest {
+export function buildDedicatedImageRequest(
+  caps: ModelCapabilities,
+  input: ImageGenerationInput,
+): BuiltRequest {
   const dropped: string[] = [];
   const body: Record<string, unknown> = { model: caps.id, prompt: input.prompt };
 
   // ── Generation mode & input modality validation (local, pre-call) ──
   if (!caps.supportsImageGeneration) {
-    throw new AppError('unsupported_parameter', `Model ${caps.id} cannot generate images`, 400, 'This model cannot generate images. Select an image model.');
+    throw new AppError(
+      'unsupported_parameter',
+      `Model ${caps.id} cannot generate images`,
+      400,
+      'This model cannot generate images. Select an image model.',
+    );
   }
   const refCount = input.referenceImages?.length ?? 0;
   const mode: BuiltRequest['mode'] = refCount > 0 ? 'image-to-image' : 'text-to-image';
@@ -126,14 +134,24 @@ export function buildDedicatedImageRequest(caps: ModelCapabilities, input: Image
     }
     const maxRefs = caps.maxReferenceImages ?? descriptorFor(caps, 'input_references')?.max ?? 4;
     if (refCount > maxRefs) {
-      throw new AppError('unsupported_value', `Too many reference images (${refCount} > ${maxRefs})`, 400, `This model supports at most ${maxRefs} reference image(s).`);
+      throw new AppError(
+        'unsupported_value',
+        `Too many reference images (${refCount} > ${maxRefs})`,
+        400,
+        `This model supports at most ${maxRefs} reference image(s).`,
+      );
     }
   }
   // min references (e.g. Recraft Styles requires ≥1) — validated locally so
   // no paid request is attempted with a known-invalid config.
   const minRefs = caps.minReferenceImages ?? descriptorFor(caps, 'input_references')?.min ?? 0;
   if (minRefs > 0 && refCount < minRefs) {
-    throw new AppError('unsupported_value', `Requires ${minRefs} reference image(s)`, 400, `This model requires at least ${minRefs} reference image(s). Upload one to continue.`);
+    throw new AppError(
+      'unsupported_value',
+      `Requires ${minRefs} reference image(s)`,
+      400,
+      `This model requires at least ${minRefs} reference image(s). Upload one to continue.`,
+    );
   }
 
   // ── Descriptor-backed parameters (whitelist + value validation) ──
@@ -149,7 +167,12 @@ export function buildDedicatedImageRequest(caps: ModelCapabilities, input: Image
   const outputFormat = validatedDescriptorValue(caps, 'output_format', input.outputFormat, dropped);
   if (outputFormat) body.output_format = outputFormat;
 
-  const outputCompression = validatedDescriptorValue(caps, 'output_compression', input.outputCompression, dropped);
+  const outputCompression = validatedDescriptorValue(
+    caps,
+    'output_compression',
+    input.outputCompression,
+    dropped,
+  );
   if (outputCompression !== undefined) body.output_compression = outputCompression;
 
   const resolution = validatedDescriptorValue(caps, 'resolution', input.resolution, dropped);
@@ -203,16 +226,31 @@ export function buildDedicatedImageRequest(caps: ModelCapabilities, input: Image
     ]);
     const filtered: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(input.providerOptions)) {
-      if (allowed.has(k) && v !== undefined && v !== '') {
-        filtered[k] = v;
-        passthroughSent.push(k);
-      } else {
+      if (!allowed.has(k) || v === undefined || v === '') {
         dropped.push(k);
+        continue;
       }
+      const descriptor = descriptorFor(caps, k);
+      if (descriptor) {
+        if (body[k] !== undefined) {
+          dropped.push(k);
+          continue;
+        }
+        const normalized = validatedDescriptorValue(caps, k, v, dropped);
+        if (normalized === undefined) continue;
+        body[k] = normalized;
+        passthroughSent.push(k);
+        continue;
+      }
+      filtered[k] = v;
+      passthroughSent.push(k);
     }
     if (Object.keys(filtered).length > 0) {
       if (caps.provider === 'hormouz') {
-        Object.assign(body, filtered);
+        for (const [k, v] of Object.entries(filtered)) {
+          if (body[k] === undefined) body[k] = v;
+          else dropped.push(k);
+        }
       } else {
         body.provider = { options: { [providerSlug]: filtered } };
       }
@@ -246,7 +284,12 @@ export function buildChatImageRequest(
   const mode: BuiltRequest['mode'] = refCount > 0 ? 'image-to-image' : 'text-to-image';
 
   if (!caps.supportsImageGeneration) {
-    throw new AppError('unsupported_parameter', `Model ${caps.id} cannot generate images`, 400, 'This model cannot generate images. Select an image model.');
+    throw new AppError(
+      'unsupported_parameter',
+      `Model ${caps.id} cannot generate images`,
+      400,
+      'This model cannot generate images. Select an image model.',
+    );
   }
   if (mode === 'image-to-image' && !caps.supportsImageInput) {
     throw new AppError(

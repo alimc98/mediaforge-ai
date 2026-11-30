@@ -17,15 +17,24 @@
  *  - collections     Collection[]
  *  - modelsCache     { fetchedAt, models } (OpenRouter discovery cache)
  */
+import { randomUUID } from 'node:crypto';
 import fs from 'fs';
 import path from 'path';
+import { getProviderDefinition } from '@/lib/providers/registry';
+import type {
+  CustomProviderInput,
+  CustomProviderPatch,
+  CustomProviderRecord,
+} from '@/lib/providers/types';
 import { getDataDir } from '@/lib/server/paths';
+import { normalizeCustomBaseUrl } from '@/lib/server/ssrf';
 import type {
   AppSettings,
   Collection,
   Generation,
   GenerationJob,
   MediaAsset,
+  ModelCapabilities,
   OpenRouterModel,
   PricingSchemeLine,
   PromptHistoryEntry,
@@ -34,6 +43,19 @@ import type {
   OpenRouterVideoModel,
 } from '@/lib/types';
 import { DEFAULT_SETTINGS } from '@/lib/types';
+
+interface ProviderModelCacheEntry {
+  configVersion: number;
+  fetchedAt: string;
+  capabilities: ModelCapabilities[];
+  counts: { image: number; video: number; chat: number };
+}
+
+interface ProviderEndpointCacheEntry {
+  pricingScheme?: PricingSchemeLine[];
+  passthrough?: string[];
+  fetchedAt: string;
+}
 
 interface DbShape {
   settings: AppSettings;
@@ -44,11 +66,28 @@ interface DbShape {
   promptHistory: PromptHistoryEntry[];
   usage: UsageRecord[];
   collections: Collection[];
+  customProviders: CustomProviderRecord[];
   modelsCache: { fetchedAt: string; models: OpenRouterModel[] } | null;
   videoModelsCache: { fetchedAt: string; models: OpenRouterVideoModel[] } | null;
-  imagesModelsCache: { fetchedAt: string; models: import('@/lib/types').OpenRouterImageModel[] } | null;
+  imagesModelsCache: {
+    fetchedAt: string;
+    models: import('@/lib/types').OpenRouterImageModel[];
+  } | null;
   modelsSync: ModelsSyncMeta | null;
-  endpointsCache: Record<string, { pricingScheme?: import('@/lib/types').PricingSchemeLine[]; passthrough?: string[]; fetchedAt: string }>;
+  endpointsCache: Record<
+    string,
+    {
+      pricingScheme?: import('@/lib/types').PricingSchemeLine[];
+      passthrough?: string[];
+      fetchedAt: string;
+    }
+  >;
+  providerModelCaches: Record<string, Record<string, ProviderModelCacheEntry>>;
+  providerSync: Record<string, Record<string, ModelsSyncMeta>>;
+  providerEndpointsCache: Record<
+    string,
+    Record<string, Record<string, ProviderEndpointCacheEntry>>
+  >;
 }
 
 const EMPTY_DB: DbShape = {
@@ -60,30 +99,135 @@ const EMPTY_DB: DbShape = {
   promptHistory: [],
   usage: [],
   collections: [],
+  customProviders: [],
   modelsCache: null,
   videoModelsCache: null,
   imagesModelsCache: null,
   modelsSync: null,
   endpointsCache: {},
+  providerModelCaches: {},
+  providerSync: {},
+  providerEndpointsCache: {},
 };
 
 const DB_FILE = 'mediaforge.json';
 
 let cache: DbShape | null = null;
+let corruptDbError: Error | null = null;
 
 function dbPath(): string {
   return path.join(getDataDir(), DB_FILE);
 }
 
-function load(): DbShape {
-  if (cache) return cache;
-  try {
-    const raw = fs.readFileSync(dbPath(), 'utf8');
-    const parsed = JSON.parse(raw) as Partial<DbShape>;
-    cache = { ...EMPTY_DB, ...parsed, settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) } };
-  } catch {
-    cache = structuredClone(EMPTY_DB);
+const CUSTOM_PROVIDER_ID = /^custom_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+function isIsoTimestamp(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString() === value;
+}
+
+function sanitizeCustomProviders(value: unknown): CustomProviderRecord[] {
+  if (!Array.isArray(value)) return [];
+  const records: CustomProviderRecord[] = [];
+  const seenIds = new Set<string>();
+
+  for (const candidate of value) {
+    if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate)) continue;
+    const record = candidate as Record<string, unknown>;
+    const { id, name, baseUrl, configVersion, createdAt, updatedAt } = record;
+    if (typeof id !== 'string' || !CUSTOM_PROVIDER_ID.test(id) || seenIds.has(id)) continue;
+    if (typeof name !== 'string' || !name.trim()) continue;
+    if (typeof baseUrl !== 'string') continue;
+    if (
+      typeof configVersion !== 'number' ||
+      !Number.isSafeInteger(configVersion) ||
+      configVersion < 1
+    ) {
+      continue;
+    }
+    if (!isIsoTimestamp(createdAt) || !isIsoTimestamp(updatedAt)) continue;
+
+    let normalizedBaseUrl: string;
+    try {
+      normalizedBaseUrl = normalizeCustomBaseUrl(baseUrl);
+    } catch {
+      continue;
+    }
+
+    seenIds.add(id);
+    records.push({
+      id,
+      name: name.trim(),
+      baseUrl: normalizedBaseUrl,
+      configVersion,
+      createdAt,
+      updatedAt,
+    });
   }
+
+  return records;
+}
+
+function customProviderName(raw: string): string {
+  if (typeof raw !== 'string') throw new Error('Custom provider name is required.');
+  const name = raw.trim();
+  if (!name) throw new Error('Custom provider name is required.');
+  return name;
+}
+
+function load(): DbShape {
+  if (corruptDbError) throw corruptDbError;
+  if (cache) return cache;
+  let shouldPersistMigration = false;
+  let raw: string;
+  try {
+    raw = fs.readFileSync(dbPath(), 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    cache = structuredClone(EMPTY_DB);
+    return cache;
+  }
+  try {
+    const parsed = JSON.parse(raw) as Partial<DbShape>;
+    const legacy: Partial<AppSettings> = parsed.settings ?? {};
+    const customProviders = sanitizeCustomProviders(parsed.customProviders);
+    const providerPreferences = legacy.providerPreferences ?? {
+      openrouter: {
+        defaultImageModel: legacy.defaultImageModel,
+        defaultVideoModel: legacy.defaultVideoModel,
+        assistantModel: legacy.assistantModel ?? DEFAULT_SETTINGS.assistantModel,
+      },
+    };
+    const activeProviderId =
+      typeof legacy.activeProviderId === 'string' &&
+      (getProviderDefinition(legacy.activeProviderId) ||
+        customProviders.some((provider) => provider.id === legacy.activeProviderId))
+        ? legacy.activeProviderId
+        : DEFAULT_SETTINGS.activeProviderId;
+    const settings: AppSettings = {
+      ...DEFAULT_SETTINGS,
+      ...legacy,
+      activeProviderId,
+      providerPreferences,
+    };
+    cache = { ...EMPTY_DB, ...parsed, customProviders, settings };
+    shouldPersistMigration =
+      parsed.providerModelCaches === undefined ||
+      parsed.providerSync === undefined ||
+      parsed.providerEndpointsCache === undefined ||
+      JSON.stringify(parsed.customProviders) !== JSON.stringify(customProviders) ||
+      legacy.activeProviderId === undefined ||
+      activeProviderId !== legacy.activeProviderId ||
+      legacy.providerPreferences === undefined;
+  } catch (err) {
+    corruptDbError = new Error(
+      `Database file ${dbPath()} is unreadable and was left untouched. Restore it from a backup before continuing.`,
+      { cause: err },
+    );
+    throw corruptDbError;
+  }
+  if (shouldPersistMigration) persist();
   return cache;
 }
 
@@ -112,6 +256,59 @@ export const settingsRepo = {
     db.settings = { ...db.settings, ...patch };
     persist();
     return db.settings;
+  },
+};
+
+export const customProviderRepo = {
+  list(): CustomProviderRecord[] {
+    return load().customProviders.map((provider) => ({ ...provider }));
+  },
+  get(id: string): CustomProviderRecord | undefined {
+    const provider = load().customProviders.find((provider) => provider.id === id);
+    return provider ? { ...provider } : undefined;
+  },
+  create(data: CustomProviderInput): CustomProviderRecord {
+    const db = load();
+    const now = new Date().toISOString();
+    const provider: CustomProviderRecord = {
+      id: `custom_${randomUUID()}`,
+      name: customProviderName(data.name),
+      baseUrl: normalizeCustomBaseUrl(data.baseUrl),
+      configVersion: 1,
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.customProviders.push(provider);
+    persist();
+    return { ...provider };
+  },
+  update(id: string, patch: CustomProviderPatch): CustomProviderRecord | undefined {
+    const db = load();
+    const index = db.customProviders.findIndex((provider) => provider.id === id);
+    if (index === -1) return undefined;
+    const current = db.customProviders[index]!;
+    const name = patch.name === undefined ? current.name : customProviderName(patch.name);
+    const baseUrl =
+      patch.baseUrl === undefined ? current.baseUrl : normalizeCustomBaseUrl(patch.baseUrl);
+    const configVersion = current.configVersion + (baseUrl === current.baseUrl ? 0 : 1);
+    if (!Number.isSafeInteger(configVersion)) {
+      throw new Error('Custom provider configVersion cannot exceed Number.MAX_SAFE_INTEGER.');
+    }
+    const provider: CustomProviderRecord = {
+      ...current,
+      name,
+      baseUrl,
+      configVersion,
+      updatedAt: new Date().toISOString(),
+    };
+    db.customProviders[index] = provider;
+    persist();
+    return { ...provider };
+  },
+  delete(id: string): void {
+    const db = load();
+    db.customProviders = db.customProviders.filter((provider) => provider.id !== id);
+    persist();
   },
 };
 
@@ -156,10 +353,18 @@ export const jobRepo = {
   get(id: string): GenerationJob | undefined {
     return load().jobs.find((j) => j.id === id);
   },
-  create(data: Omit<GenerationJob, 'id' | 'createdAt' | 'updatedAt' | 'retryCount'>): GenerationJob {
+  create(
+    data: Omit<GenerationJob, 'id' | 'createdAt' | 'updatedAt' | 'retryCount'>,
+  ): GenerationJob {
     const db = load();
     const now = new Date().toISOString();
-    const job: GenerationJob = { ...data, id: newId(), createdAt: now, updatedAt: now, retryCount: 0 };
+    const job: GenerationJob = {
+      ...data,
+      id: newId(),
+      createdAt: now,
+      updatedAt: now,
+      retryCount: 0,
+    };
     db.jobs.push(job);
     persist();
     return job;
@@ -193,7 +398,12 @@ export const mediaRepo = {
   },
   create(data: Omit<MediaAsset, 'id' | 'createdAt' | 'favorite'>): MediaAsset {
     const db = load();
-    const asset: MediaAsset = { ...data, id: newId(), createdAt: new Date().toISOString(), favorite: false };
+    const asset: MediaAsset = {
+      ...data,
+      id: newId(),
+      createdAt: new Date().toISOString(),
+      favorite: false,
+    };
     db.media.push(asset);
     persist();
     return asset;
@@ -254,11 +464,19 @@ export const promptRepo = {
 
 export const promptHistoryRepo = {
   list(limit = 100): PromptHistoryEntry[] {
-    return [...load().promptHistory].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit);
+    return [...load().promptHistory]
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, limit);
   },
   add(prompt: string, model?: string, type?: Generation['type']): void {
     const db = load();
-    db.promptHistory.push({ id: newId(), prompt, model, type, createdAt: new Date().toISOString() });
+    db.promptHistory.push({
+      id: newId(),
+      prompt,
+      model,
+      type,
+      createdAt: new Date().toISOString(),
+    });
     if (db.promptHistory.length > 500) db.promptHistory = db.promptHistory.slice(-500);
     persist();
   },
@@ -377,12 +595,81 @@ export const modelsSyncRepo = {
 
 /** Enriched per-model pricing/passthrough metadata fetched from endpoints. */
 export const endpointsCacheRepo = {
-  get(modelId: string): { pricingScheme?: PricingSchemeLine[]; passthrough?: string[]; fetchedAt: string } | null {
+  get(
+    modelId: string,
+  ): { pricingScheme?: PricingSchemeLine[]; passthrough?: string[]; fetchedAt: string } | null {
     return load().endpointsCache[modelId] ?? null;
   },
-  set(modelId: string, data: { pricingScheme?: PricingSchemeLine[]; passthrough?: string[] }): void {
+  set(
+    modelId: string,
+    data: { pricingScheme?: PricingSchemeLine[]; passthrough?: string[] },
+  ): void {
     const db = load();
     db.endpointsCache[modelId] = { ...data, fetchedAt: new Date().toISOString() };
+    persist();
+  },
+};
+
+/** Provider catalogs retained independently for every configuration version. */
+export const providerModelCacheRepo = {
+  get(providerId: string, configVersion: number): ProviderModelCacheEntry | null {
+    return load().providerModelCaches[providerId]?.[String(configVersion)] ?? null;
+  },
+  set(
+    providerId: string,
+    configVersion: number,
+    data: Omit<ProviderModelCacheEntry, 'configVersion' | 'fetchedAt'>,
+  ): ProviderModelCacheEntry {
+    const db = load();
+    const entry: ProviderModelCacheEntry = {
+      ...data,
+      configVersion,
+      fetchedAt: new Date().toISOString(),
+    };
+    const versions = (db.providerModelCaches[providerId] ??= {});
+    versions[String(configVersion)] = entry;
+    persist();
+    return entry;
+  },
+  clear(providerId: string): void {
+    const db = load();
+    delete db.providerModelCaches[providerId];
+    delete db.providerSync[providerId];
+    delete db.providerEndpointsCache[providerId];
+    persist();
+  },
+};
+
+export const providerSyncRepo = {
+  get(providerId: string, configVersion: number): ModelsSyncMeta | null {
+    return load().providerSync[providerId]?.[String(configVersion)] ?? null;
+  },
+  set(providerId: string, configVersion: number, meta: ModelsSyncMeta): void {
+    const db = load();
+    const versions = (db.providerSync[providerId] ??= {});
+    versions[String(configVersion)] = meta;
+    persist();
+  },
+};
+
+export const providerEndpointsCacheRepo = {
+  get(
+    providerId: string,
+    configVersion: number,
+    modelId: string,
+  ): ProviderEndpointCacheEntry | null {
+    return load().providerEndpointsCache[providerId]?.[String(configVersion)]?.[modelId] ?? null;
+  },
+  set(
+    providerId: string,
+    configVersion: number,
+    modelId: string,
+    data: Omit<ProviderEndpointCacheEntry, 'fetchedAt'>,
+  ): void {
+    const db = load();
+    const versions = (db.providerEndpointsCache[providerId] ??= {});
+    const models = (versions[String(configVersion)] ??= {});
+    models[modelId] = { ...data, fetchedAt: new Date().toISOString() };
     persist();
   },
 };
@@ -390,4 +677,5 @@ export const endpointsCacheRepo = {
 /** Test helper: reset in-memory cache (does not delete files). */
 export function _resetDbCacheForTests(): void {
   cache = null;
+  corruptDbError = null;
 }

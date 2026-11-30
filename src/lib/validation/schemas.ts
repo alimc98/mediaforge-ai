@@ -66,10 +66,43 @@ export const enhancePromptSchema = z.object({
   targetLanguage: z.string().max(30).optional(),
 });
 
+const providerIdSchema = z
+  .string()
+  .regex(
+    /^(?:[a-z0-9][a-z0-9-]{0,63}|custom_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/,
+  );
+
+export const customProviderCreateSchema = z
+  .object({
+    name: z.string().trim().min(1).max(80),
+    baseUrl: z.string().trim().min(1).max(2048),
+  })
+  .strict();
+
+export const customProviderPatchSchema = z
+  .object({
+    name: z.string().trim().min(1).max(80).optional(),
+    baseUrl: z.string().trim().min(1).max(2048).optional(),
+  })
+  .strict()
+  .refine((value) => value.name !== undefined || value.baseUrl !== undefined);
+
+export const customProviderParamsSchema = z.object({ id: providerIdSchema });
+
+const providerPreferencesSchema = z.object({
+  defaultImageModel: z.string().max(200).optional(),
+  defaultVideoModel: z.string().max(200).optional(),
+  assistantModel: z.string().max(200).optional(),
+});
+
 export const settingsPatchSchema = z.object({
   theme: z.enum(['system', 'light', 'dark']).optional(),
   language: z.enum(['en', 'fa']).optional(),
-  defaultGenerationType: z.enum(['text-to-image', 'image-to-image', 'text-to-video', 'image-to-video']).optional(),
+  activeProviderId: providerIdSchema.optional(),
+  providerPreferences: z.record(providerIdSchema, providerPreferencesSchema).optional(),
+  defaultGenerationType: z
+    .enum(['text-to-image', 'image-to-image', 'text-to-video', 'image-to-video'])
+    .optional(),
   defaultImageModel: z.string().max(200).optional(),
   defaultVideoModel: z.string().max(200).optional(),
   defaultResolution: z.string().max(20).optional(),
@@ -86,6 +119,7 @@ export const settingsPatchSchema = z.object({
 });
 
 export const apiKeySetSchema = z.object({
+  providerId: providerIdSchema.optional(),
   apiKey: z.string().min(10).max(300),
 });
 

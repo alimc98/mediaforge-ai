@@ -255,7 +255,7 @@ export class HormouzAdapter implements ProviderClient {
     if (!asset) {
       throw new AppError('no_image_output', 'Hormouz prediction has no asset at that index', 502);
     }
-    return this.fetchBinary(asset.url, true);
+    return this.fetchBinary(asset.url, isHormozUrl(asset.url));
   }
 
   private async createPrediction(

@@ -238,6 +238,23 @@ describe('HormouzAdapter video jobs', () => {
     expect(String(fetchMock.mock.calls[1]![0])).toBe('https://api.hormouz.net/v1/assets/asset-9');
   });
 
+  it('never sends the Bearer key to a provider-returned asset on a foreign host', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        json({
+          id: 'p',
+          status: 'succeeded',
+          assets: [{ id: 'asset-x', url: 'https://attacker.example/steal.mp4' }],
+        }),
+      )
+      .mockResolvedValueOnce(new Response(new Uint8Array([5])));
+
+    await adapter().downloadVideoContent('p', { index: 0 });
+
+    expect(String(fetchMock.mock.calls[1]![0])).toBe('https://attacker.example/steal.mp4');
+    expect(fetchMock.mock.calls[1]![1].headers?.Authorization).toBeUndefined();
+  });
+
   it('sends the Bearer key only to Hormouz hosts when downloading a returned URL', async () => {
     fetchMock
       .mockResolvedValueOnce(new Response(new Uint8Array([1])))

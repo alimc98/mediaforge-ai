@@ -4,7 +4,12 @@ import path from 'path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { APX24_PROVIDER, HORMOUZ_PROVIDER, OPENROUTER_PROVIDER } from '@/lib/providers/registry';
+import {
+  APX24_PROVIDER,
+  BANANAAI_PROVIDER,
+  HORMOUZ_PROVIDER,
+  OPENROUTER_PROVIDER,
+} from '@/lib/providers/registry';
 import type { CustomProviderRecord } from '@/lib/providers/types';
 import { _resetDbCacheForTests, customProviderRepo } from '@/lib/server/db';
 import { getProviderDefinition, listProviderDefinitions } from '@/lib/server/provider-registry';
@@ -78,16 +83,24 @@ describe('dynamic provider registry', () => {
   it('returns the immutable built-in definitions unchanged', () => {
     const definitions = listProviderDefinitions();
 
-    expect(definitions.map((provider) => provider.id)).toEqual(['openrouter', 'apx24', 'hormouz']);
+    expect(definitions.map((provider) => provider.id)).toEqual([
+      'openrouter',
+      'apx24',
+      'hormouz',
+      'bananaai',
+    ]);
     expect(definitions[0]).toBe(OPENROUTER_PROVIDER);
     expect(definitions[1]).toBe(APX24_PROVIDER);
     expect(definitions[2]).toBe(HORMOUZ_PROVIDER);
+    expect(definitions[3]).toBe(BANANAAI_PROVIDER);
     expect(getProviderDefinition('openrouter')).toBe(OPENROUTER_PROVIDER);
     expect(getProviderDefinition('apx24')).toBe(APX24_PROVIDER);
     expect(getProviderDefinition('hormouz')).toBe(HORMOUZ_PROVIDER);
+    expect(getProviderDefinition('bananaai')).toBe(BANANAAI_PROVIDER);
     expect(Object.isFrozen(definitions[0])).toBe(true);
     expect(Object.isFrozen(definitions[1])).toBe(true);
     expect(Object.isFrozen(definitions[2])).toBe(true);
+    expect(Object.isFrozen(definitions[3])).toBe(true);
   });
 
   it('maps a persisted custom record to the generic OpenAI-compatible definition shape', () => {
@@ -123,6 +136,7 @@ describe('dynamic provider registry', () => {
       'openrouter',
       'apx24',
       'hormouz',
+      'bananaai',
       first.id,
       second.id,
     ]);
@@ -145,6 +159,7 @@ describe('dynamic provider registry', () => {
       'openrouter',
       'apx24',
       'hormouz',
+      'bananaai',
       second.id,
     ]);
   });

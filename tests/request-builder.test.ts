@@ -13,7 +13,10 @@ const fluxLike: OpenRouterImageModel = {
   description: 'Top-tier image model with editing consistency.',
   architecture: { input_modalities: ['text', 'image'], output_modalities: ['image'] },
   supported_parameters: {
-    aspect_ratio: { type: 'enum', values: ['1:1', '4:3', '3:4', '3:2', '2:3', '16:9', '9:16', '21:9', 'auto'] },
+    aspect_ratio: {
+      type: 'enum',
+      values: ['1:1', '4:3', '3:4', '3:2', '2:3', '16:9', '9:16', '21:9', 'auto'],
+    },
     output_format: { type: 'enum', values: ['png', 'jpeg'] },
     n: { type: 'range', min: 1, max: 1 },
     input_references: { type: 'range', min: 0, max: 8 },
@@ -28,7 +31,10 @@ const gptImageLike: OpenRouterImageModel = {
   description: 'High-fidelity generation and editing via the Images API.',
   architecture: { input_modalities: ['text', 'image'], output_modalities: ['image'] },
   supported_parameters: {
-    aspect_ratio: { type: 'enum', values: ['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16', '21:9', 'auto'] },
+    aspect_ratio: {
+      type: 'enum',
+      values: ['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16', '21:9', 'auto'],
+    },
     quality: { type: 'enum', values: ['auto', 'low', 'medium', 'high'] },
     background: { type: 'enum', values: ['auto', 'opaque'] },
     n: { type: 'range', min: 1, max: 10 },
@@ -54,7 +60,11 @@ const chatImageModel: OpenRouterModel = {
   id: 'google/gemini-2.5-flash-image',
   name: 'Gemini 2.5 Flash Image',
   description: 'Chat image model.',
-  architecture: { modality: 'text+image->text+image', input_modalities: ['text', 'image'], output_modalities: ['image'] },
+  architecture: {
+    modality: 'text+image->text+image',
+    input_modalities: ['text', 'image'],
+    output_modalities: ['image'],
+  },
   pricing: { prompt: '0.0000003', completion: '0.0000025', image_output: '0.00003' },
   supported_parameters: ['seed', 'response_format'],
 };
@@ -148,18 +158,24 @@ describe('Image â†’ Image (dedicated)', () => {
 
   it('rejects missing REQUIRED references (Recraft Styles min=1)', () => {
     expect(() =>
-      buildDedicatedImageRequest(capsStyle, { model: capsStyle.id, prompt: 'x' } as ImageGenerationInput),
+      buildDedicatedImageRequest(capsStyle, {
+        model: capsStyle.id,
+        prompt: 'x',
+      } as ImageGenerationInput),
     ).toThrowError(/reference image/);
   });
 
   it('rejects image-to-image on models without image input', () => {
     const textOnly = { ...capsFlux, supportsImageInput: false };
     expect(() =>
-      buildDedicatedImageRequest(textOnly as never, {
-        model: textOnly.id,
-        prompt: 'x',
-        referenceImages: [ref1x1],
-      } as ImageGenerationInput),
+      buildDedicatedImageRequest(
+        textOnly as never,
+        {
+          model: textOnly.id,
+          prompt: 'x',
+          referenceImages: [ref1x1],
+        } as ImageGenerationInput,
+      ),
     ).toThrowError(/does not accept image input/);
   });
 
@@ -176,7 +192,10 @@ describe('Image â†’ Image (dedicated)', () => {
 
 describe('Provider passthrough parameters', () => {
   it('keys provider options by provider slug per docs', () => {
-    const caps = { ...capsFlux, allowedPassthroughParameters: ['steps', 'guidance', 'safety_tolerance'] };
+    const caps = {
+      ...capsFlux,
+      allowedPassthroughParameters: ['steps', 'guidance', 'safety_tolerance'],
+    };
     const built = buildDedicatedImageRequest(caps, {
       model: caps.id,
       prompt: 'x',
@@ -187,6 +206,36 @@ describe('Provider passthrough parameters', () => {
     expect(provider.options['black-forest-labs']?.guidance).toBe(3);
     expect(built.passthroughSent).toEqual(['steps', 'guidance']);
     expect(built.dropped).toContain('bogus');
+  });
+
+  it('does not let a Hormouz passthrough value overwrite a validated body field', () => {
+    const caps = {
+      ...capsFlux,
+      provider: 'hormouz',
+      allowedPassthroughParameters: ['output_format'],
+      parameters: [
+        ...capsFlux.parameters,
+        {
+          key: 'output_format',
+          label: 'Output format',
+          type: 'enum' as const,
+          values: ['png', 'jpeg'],
+          default: 'png',
+          group: 'standard' as const,
+          scope: 'image' as const,
+        },
+      ],
+    };
+    const built = buildDedicatedImageRequest(caps, {
+      model: caps.id,
+      prompt: 'x',
+      outputFormat: 'png',
+      providerOptions: { output_format: 'exe' },
+    } as ImageGenerationInput);
+
+    expect(built.body.output_format).toBe('png');
+    expect(built.passthroughSent).not.toContain('output_format');
+    expect(built.dropped).toContain('output_format');
   });
 
   it('drops passthrough params not in allowed_passthrough_parameters', () => {
@@ -224,7 +273,10 @@ describe('Chat-completions image models', () => {
   });
 
   it('sends plain text content for text-to-image', () => {
-    const built = buildChatImageRequest(capsChat, { model: capsChat.id, prompt: 'a cat' } as ImageGenerationInput);
+    const built = buildChatImageRequest(capsChat, {
+      model: capsChat.id,
+      prompt: 'a cat',
+    } as ImageGenerationInput);
     const messages = built.body.messages as Array<{ content: Array<Record<string, unknown>> }>;
     expect(messages[0]?.content).toEqual([{ type: 'text', text: 'a cat' }]);
   });
@@ -274,4 +326,3 @@ describe('Parameter value validation', () => {
     expect(built.dropped).toContain('output_compression');
   });
 });
-

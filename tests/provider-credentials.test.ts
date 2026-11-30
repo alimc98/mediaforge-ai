@@ -105,15 +105,15 @@ describe('provider credential store', () => {
   });
 
   it('uses only the matching environment override and masks its hint', () => {
-    vi.stubEnv('OPENROUTER_API_KEY', '  sk-or-env-key  ');
+    vi.stubEnv('OPENROUTER_API_KEY', '  sk-or-env-key-1234567890abcd  ');
     vi.stubEnv('APX24_API_KEY', '');
     credentialStore.setApiKey('apx24', 'sk-apx-stored-key');
 
-    expect(credentialStore.getApiKey('openrouter')).toBe('sk-or-env-key');
+    expect(credentialStore.getApiKey('openrouter')).toBe('sk-or-env-key-1234567890abcd');
     expect(credentialStore.getApiKey('apx24')).toBe('sk-apx-stored-key');
     expect(credentialStore.getState('openrouter')).toEqual({
       status: 'configured',
-      hint: 'sk-or-…-key (env)',
+      hint: 'sk-or-…abcd (env)',
     });
   });
 
@@ -131,25 +131,32 @@ describe('provider credential store', () => {
   it('uses only HORMOUZ_API_KEY for the hormouz built-in and never another provider key', () => {
     vi.stubEnv('OPENROUTER_API_KEY', 'sk-or-env-key');
     vi.stubEnv('APX24_API_KEY', 'sk-apx-env-key');
-    vi.stubEnv('HORMOUZ_API_KEY', '  ng-hormouz-env-key  ');
+    vi.stubEnv('HORMOUZ_API_KEY', '  ng-hormouz-env-key-1234567890wxyz  ');
 
-    expect(credentialStore.getApiKey('hormouz')).toBe('ng-hormouz-env-key');
+    expect(credentialStore.getApiKey('hormouz')).toBe('ng-hormouz-env-key-1234567890wxyz');
     expect(credentialStore.getState('hormouz')).toEqual({
       status: 'configured',
-      hint: 'ng-hor…-key (env)',
+      hint: 'ng-hor…wxyz (env)',
     });
     expect(credentialStore.getApiKey('openrouter')).toBe('sk-or-env-key');
     expect(credentialStore.getApiKey('apx24')).toBe('sk-apx-env-key');
   });
 
-  it('trims stored keys and returns only a masked hint', () => {
-    const hint = credentialStore.setApiKey('openrouter', '  sk-or-stored-key  ');
+  it('never reveals a key shorter than the visible hint window in full', () => {
+    const hint = credentialStore.setApiKey('openrouter', 'abcdefghij');
 
-    expect(hint).toBe('sk-or-…-key');
-    expect(credentialStore.getApiKey('openrouter')).toBe('sk-or-stored-key');
+    expect(hint).toBe('••••••••');
+    expect(hint).not.toContain('abcd');
+  });
+
+  it('trims stored keys and returns only a masked hint', () => {
+    const hint = credentialStore.setApiKey('openrouter', '  sk-or-stored-key-1234567890abcd  ');
+
+    expect(hint).toBe('sk-or-…abcd');
+    expect(credentialStore.getApiKey('openrouter')).toBe('sk-or-stored-key-1234567890abcd');
     expect(credentialStore.getState('openrouter')).toEqual({
       status: 'configured',
-      hint: 'sk-or-…-key',
+      hint: 'sk-or-…abcd',
       lastValidatedAt: undefined,
     });
     expect(fs.readFileSync(credentialsFile(), 'utf8')).not.toContain('sk-or-stored-key');

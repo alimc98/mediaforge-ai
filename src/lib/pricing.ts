@@ -10,6 +10,44 @@
  */
 import type { ModelCapabilities } from '@/lib/types';
 import { hormouzImageSpec } from '@/lib/providers/hormouz-model-specs';
+import { bananaAiModelSpec } from '@/lib/providers/bananaai-catalog';
+
+/** Toman per credit without a plan, per the BananaAI pricing page. */
+export const BANANAAI_TOMAN_PER_CREDIT = 1000;
+
+function bananaAiCredits(credits: number, derivation: string): CostEstimate {
+  return {
+    amount: credits * BANANAAI_TOMAN_PER_CREDIT,
+    basis: 'formula',
+    currency: 'IRT',
+    derivation: `${derivation} = ${credits} credits × ${BANANAAI_TOMAN_PER_CREDIT} T`,
+  };
+}
+
+function bananaAiImageCost(modelId: string, n: number, resolution?: string): CostEstimate {
+  const spec = bananaAiModelSpec(modelId);
+  if (!spec) return { amount: undefined, basis: 'unavailable', derivation: 'Price not published' };
+  const tiers = spec.imageTierCredits;
+  const perImage = tiers ? (tiers[resolution ?? ''] ?? spec.credits) : spec.credits;
+  return bananaAiCredits(perImage * n, `${n} image${n > 1 ? 's' : ''}`);
+}
+
+function bananaAiVideoCost(modelId: string, duration?: number, resolution?: string): CostEstimate {
+  const spec = bananaAiModelSpec(modelId);
+  if (!spec) return { amount: undefined, basis: 'unavailable', derivation: 'Price not published' };
+  const res = resolution ?? '';
+  if (spec.flatCreditsPerVideo) {
+    const seconds = duration ?? spec.durations?.[0] ?? 0;
+    const flat = spec.flatCreditsPerVideo[String(seconds)]?.[res];
+    if (flat === undefined) {
+      return { amount: undefined, basis: 'unavailable', derivation: 'No published price' };
+    }
+    return bananaAiCredits(flat, `1 video, ${seconds}s`);
+  }
+  const perSecond = spec.creditsByResolution?.[res] ?? spec.credits;
+  const seconds = duration ?? spec.durations?.[0] ?? 5;
+  return bananaAiCredits(perSecond * seconds, `${seconds}s × ${perSecond} credits/s`);
+}
 
 function hormouzImageCost(modelId: string, n: number, quality?: string): CostEstimate {
   const spec = hormouzImageSpec(modelId);
@@ -24,7 +62,11 @@ function hormouzImageCost(modelId: string, n: number, quality?: string): CostEst
   const tier = quality && quality !== 'auto' ? quality : 'high';
   const perImage = spec.qualityPriceUsd?.[tier as keyof NonNullable<typeof spec.qualityPriceUsd>];
   if (perImage === undefined) {
-    return { amount: undefined, basis: 'unavailable', derivation: `No published price for ${tier}` };
+    return {
+      amount: undefined,
+      basis: 'unavailable',
+      derivation: `No published price for ${tier}`,
+    };
   }
   return {
     amount: perImage * n,
@@ -57,6 +99,8 @@ export function estimateImageOutputTokens(resolution?: string, aspectRatio?: str
 export interface CostEstimate {
   amount: number | undefined;
   basis: 'formula' | 'estimate' | 'unavailable';
+  /** Currency of `amount`. Absent means USD (OpenRouter, APX24, Hormouz). */
+  currency?: 'USD' | 'IRT';
   /** Human-readable derivation, e.g. "1290 tokens × $0.00003" */
   derivation: string;
 }
@@ -70,6 +114,9 @@ export function estimateImageCost(
 
   if (caps.provider === 'hormouz') {
     return hormouzImageCost(caps.id, n, opts.quality);
+  }
+  if (caps.provider === 'bananaai') {
+    return bananaAiImageCost(caps.id, n, opts.resolution);
   }
 
   // 1) Data-driven pricing scheme from the endpoints API (dedicated image
@@ -107,10 +154,18 @@ export function estimateImageCost(
   // 3) Per-request pricing.
   if (caps.pricing?.perRequest !== undefined) {
     const amount = caps.pricing.perRequest * n;
-    return { amount, basis: 'formula', derivation: `${n} request(s) × $${caps.pricing.perRequest}` };
+    return {
+      amount,
+      basis: 'formula',
+      derivation: `${n} request(s) × $${caps.pricing.perRequest}`,
+    };
   }
 
-  return { amount: undefined, basis: 'unavailable', derivation: 'provider publishes no image pricing' };
+  return {
+    amount: undefined,
+    basis: 'unavailable',
+    derivation: 'provider publishes no image pricing',
+  };
 }
 
 /** Heuristic multiplier for quality settings — labeled as estimate. */
@@ -159,15 +214,23 @@ export function estimateVideoCost(
   opts: { duration?: number; resolution?: string; audio?: boolean } = {},
 ): CostEstimate {
   const duration = opts.duration && opts.duration > 0 ? opts.duration : undefined;
+  if (caps.provider === 'bananaai') {
+    return bananaAiVideoCost(caps.id, duration, opts.resolution);
+  }
   const skus = caps.pricingSkus;
 
   if (!skus || Object.keys(skus).length === 0) {
-    return { amount: undefined, basis: 'unavailable', derivation: 'provider publishes no video pricing' };
+    return {
+      amount: undefined,
+      basis: 'unavailable',
+      derivation: 'provider publishes no video pricing',
+    };
   }
 
   const res = (opts.resolution ?? '').toLowerCase();
   const audio = opts.audio === true;
-  const dur = duration ?? (caps.supportedDurations.length > 0 ? Math.min(...caps.supportedDurations) : 5);
+  const dur =
+    duration ?? (caps.supportedDurations.length > 0 ? Math.min(...caps.supportedDurations) : 5);
 
   // Resolution bucket normalization: API uses 480p/720p/1080p/1024p/4K,
   // UI may also show pixel sizes — map common ones.
@@ -223,6 +286,18 @@ export function estimateVideoCost(
   }
 
   return { amount: undefined, basis: 'unavailable', derivation: 'no matching pricing SKU' };
+}
+
+/** Lowest advertised per-second rate in Toman for BananaAI video cards. */
+export function bananaAiVideoPerSecondToman(caps: ModelCapabilities): number | undefined {
+  if (caps.provider !== 'bananaai') return undefined;
+  const spec = bananaAiModelSpec(caps.id);
+  if (!spec || spec.flatCreditsPerVideo) return undefined;
+  const rates = Object.values(spec.creditsByResolution ?? {}).filter(
+    (v): v is number => typeof v === 'number',
+  );
+  if (rates.length === 0) return undefined;
+  return Math.min(...rates) * BANANAAI_TOMAN_PER_CREDIT;
 }
 
 /** Lowest advertised per-second rate for display on model cards. */

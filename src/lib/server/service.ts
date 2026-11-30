@@ -1,16 +1,25 @@
 /**
  * MediaForge service layer — server-side orchestration.
  *
- * Combines: OpenRouterClient (or mock), capability validation, persistence,
- * and media storage. API routes are thin wrappers over these functions.
+ * Combines provider clients, capability validation, persistence, and media
+ * storage. API routes are thin wrappers over these functions.
  */
-import { OpenRouterClient } from '@/lib/openrouter/client';
-import { mockProvider } from '@/lib/openrouter/mock';
+import { createHash } from 'crypto';
 import {
   parseImageModelCapabilities,
   parseModelCapabilities,
   parseVideoModelCapabilities,
 } from '@/lib/openrouter/capabilities';
+import { createProviderClient } from '@/lib/providers/factory';
+import { MockProviderAdapter } from '@/lib/providers/mock-adapter';
+import { OPENROUTER_PROVIDER } from '@/lib/providers/registry';
+import { getProviderDefinition } from '@/lib/server/provider-registry';
+import type {
+  ProviderCatalog,
+  ProviderClient,
+  ProviderDefinition,
+  ProviderSnapshot,
+} from '@/lib/providers/types';
 import { buildDedicatedImageRequest, buildChatImageRequest } from '@/lib/server/request-builder';
 import { credentialStore } from '@/lib/server/credentials';
 import { isMockMode } from '@/lib/server/paths';
@@ -24,6 +33,9 @@ import {
   endpointsCacheRepo,
   modelsSyncRepo,
   videoModelsCacheRepo,
+  providerModelCacheRepo,
+  providerSyncRepo,
+  providerEndpointsCacheRepo,
   promptHistoryRepo,
   settingsRepo,
   usageRepo,
@@ -31,17 +43,17 @@ import {
 import { AppError } from '@/lib/server/errors';
 import { logger } from '@/lib/server/logger';
 import { isAuthRequiredUrl } from '@/lib/openrouter/video-contract';
+import { mockProvider } from '@/lib/openrouter/mock';
+import { DEFAULT_SETTINGS } from '@/lib/types';
 import type {
   Generation,
   GenerationJob,
   MediaAsset,
   ModelCapabilities,
   ModelsSyncMeta,
-  OpenRouterImageModel,
-  OpenRouterModel,
-  OpenRouterVideoModel,
   PricingSchemeLine,
   PromptEnhancement,
+  ProviderPreferences,
 } from '@/lib/types';
 import type { ImageGenerationInput, VideoGenerationInput } from '@/lib/validation/schemas';
 
@@ -49,131 +61,204 @@ const MODELS_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
 // ── Provider access ─────────────────────────────────────────────────────────
 
-function getClient(): OpenRouterClient {
-  const key = credentialStore.getApiKey();
-  if (!key) {
-    throw new AppError('missing_api_key', 'No API key configured', 401);
-  }
-  return new OpenRouterClient(key);
+export interface ProviderContext {
+  definition: ProviderDefinition;
+  client: ProviderClient;
+  preferences: ProviderPreferences;
 }
 
-/** Returns the active provider facade (mock or real client). */
-function provider() {
-  if (isMockMode()) return mockProvider;
-  return getClient();
+function unknownProviderError(providerId: string): AppError {
+  return new AppError(
+    'provider_unavailable',
+    `Unknown provider ${providerId}`,
+    400,
+    'The selected API provider is unavailable. Choose another provider in Settings → API.',
+    false,
+  );
+}
+
+async function getProviderContext(
+  providerId?: string,
+  snapshot?: ProviderSnapshot,
+): Promise<ProviderContext> {
+  const settings = settingsRepo.get();
+  const id = providerId ?? settings.activeProviderId;
+  const registered = getProviderDefinition(id);
+  if (!registered) throw unknownProviderError(id);
+
+  const definition: ProviderDefinition = snapshot
+    ? {
+        ...registered,
+        kind: snapshot.kind,
+        baseUrl: snapshot.baseUrl,
+        configVersion: snapshot.configVersion,
+        videoContract: snapshot.videoContract,
+      }
+    : registered;
+
+  let client: ProviderClient;
+  if (isMockMode()) {
+    // Mock contexts are provider-independent and must never touch key storage.
+    client = new MockProviderAdapter(definition);
+  } else {
+    const apiKey = credentialStore.getApiKey(id);
+    if (!apiKey) {
+      throw new AppError(
+        'missing_api_key',
+        `No API key configured for ${id}`,
+        401,
+        'The active provider has no API key. Add one in Settings → API.',
+        false,
+      );
+    }
+    client = createProviderClient(definition, apiKey);
+  }
+
+  return {
+    definition,
+    client,
+    preferences: settings.providerPreferences?.[id] ?? {},
+  };
+}
+
+function snapshotFor(context: ProviderContext, model: string): ProviderSnapshot {
+  return {
+    providerId: context.definition.id,
+    kind: context.definition.kind,
+    baseUrl: context.definition.baseUrl,
+    configVersion: context.definition.configVersion,
+    videoContract: context.definition.videoContract,
+    model,
+  };
 }
 
 // ── Models & capabilities ───────────────────────────────────────────────────
 
-export async function getModels(forceRefresh = false): Promise<OpenRouterModel[]> {
-  if (isMockMode()) return mockProvider.getModels();
-
-  const cached = modelsCacheRepo.get();
-  if (!forceRefresh && cached && Date.now() - new Date(cached.fetchedAt).getTime() < MODELS_CACHE_TTL_MS) {
-    return cached.models;
-  }
-
-  const models = await getClient().getModels();
-  modelsCacheRepo.set(models);
-  return models;
+function isFreshCache(fetchedAt: string): boolean {
+  return Date.now() - new Date(fetchedAt).getTime() < MODELS_CACHE_TTL_MS;
 }
 
-/** Dedicated image catalog from /api/v1/images/models (48+ models). */
-export async function getImagesModels(forceRefresh = false): Promise<OpenRouterImageModel[]> {
-  if (isMockMode()) return mockProvider.getImagesModels();
-
-  const cached = imagesModelsCacheRepo.get();
-  if (!forceRefresh && cached && Date.now() - new Date(cached.fetchedAt).getTime() < MODELS_CACHE_TTL_MS) {
-    return cached.models;
-  }
-
-  const models = await getClient().getImagesModels();
-  imagesModelsCacheRepo.set(models);
-  return models;
-}
-
-/** Video catalog from /api/v1/videos/models (structured capabilities). */
-export async function getVideoModels(forceRefresh = false): Promise<OpenRouterVideoModel[]> {
-  if (isMockMode()) return mockProvider.getVideoModels();
-
-  const cached = videoModelsCacheRepo.get();
-  if (!forceRefresh && cached && Date.now() - new Date(cached.fetchedAt).getTime() < MODELS_CACHE_TTL_MS) {
-    return cached.models;
-  }
-
-  const models = await getClient().getVideoModels();
-  videoModelsCacheRepo.set(models);
-  return models;
-}
-
-/** Fetch and cache pricing/passthrough metadata for one dedicated image model. */
-async function enrichImageModel(modelId: string): Promise<{ pricingScheme?: PricingSchemeLine[]; passthrough: string[] }> {
-  const cached = endpointsCacheRepo.get(modelId);
-  if (cached) {
-    return { pricingScheme: cached.pricingScheme, passthrough: cached.passthrough ?? [] };
-  }
-  try {
-    const ep = await getClient().getImageModelEndpoints(modelId);
-    endpointsCacheRepo.set(modelId, { pricingScheme: ep.pricing, passthrough: ep.passthrough });
-    return { pricingScheme: ep.pricing.length > 0 ? ep.pricing : undefined, passthrough: ep.passthrough };
-  } catch (err) {
-    // Endpoint metadata is enrichment, not critical — degrade gracefully.
-    logger.warn('models.endpoints_fetch_failed', { modelId, error: err instanceof Error ? err.message : 'unknown' });
-    return { passthrough: [] };
-  }
-}
-
-/**
- * Merged capability list: dedicated image models (48+, structured parameter
- * descriptors + endpoint pricing), video models, then chat-completions
- * image-capable models — deduplicated by id (dedicated catalog wins).
- */
-export async function getAllCapabilities(forceRefresh = false): Promise<ModelCapabilities[]> {
-  const [chatModels, videoModels, imageModels] = await Promise.all([
-    getModels(forceRefresh),
-    getVideoModels(forceRefresh),
-    getImagesModels(forceRefresh),
-  ]);
-
-  const byId = new Map<string, ModelCapabilities>();
-
-  for (const m of imageModels) {
-    const caps = parseImageModelCapabilities(m);
-    const enriched = endpointsCacheRepo.get(m.id);
-    if (enriched?.pricingScheme?.length) caps.pricingScheme = enriched.pricingScheme;
-    if (enriched?.passthrough?.length) {
-      caps.allowedPassthroughParameters = enriched.passthrough;
-      const known = new Set(caps.parameters.map((d) => d.key));
-      for (const key of enriched.passthrough) {
-        if (!known.has(key)) {
-          caps.parameters.push({
-            key,
-            label: key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
-            type: 'text',
-            group: 'provider',
-            scope: 'image',
-          });
-        }
+function applyEndpointMetadata(
+  capabilities: ModelCapabilities,
+  endpoint: { pricingScheme?: PricingSchemeLine[]; passthrough?: string[] } | null,
+): void {
+  if (endpoint?.pricingScheme?.length) capabilities.pricingScheme = endpoint.pricingScheme;
+  if (endpoint?.passthrough?.length) {
+    capabilities.allowedPassthroughParameters = endpoint.passthrough;
+    const known = new Set(capabilities.parameters.map((parameter) => parameter.key));
+    for (const key of endpoint.passthrough) {
+      if (!known.has(key)) {
+        capabilities.parameters.push({
+          key,
+          label: key.replace(/_/g, ' ').replace(/\b\w/g, (character) => character.toUpperCase()),
+          type: 'text',
+          group: 'provider',
+          scope: 'image',
+        });
       }
     }
-    byId.set(caps.id, caps);
   }
-
-  for (const m of videoModels) {
-    const caps = parseVideoModelCapabilities(m);
-    if (!byId.has(caps.id)) byId.set(caps.id, caps);
-  }
-
-  for (const m of chatModels.map(parseModelCapabilities)) {
-    if (!byId.has(m.id)) byId.set(m.id, m);
-  }
-
-  return [...byId.values()];
 }
 
-export async function getCapabilities(modelId: string): Promise<ModelCapabilities> {
-  const all = await getAllCapabilities();
-  const caps = all.find((m) => m.id === modelId);
+function persistEndpointMetadata(
+  providerId: string,
+  configVersion: number,
+  capabilities: ModelCapabilities[],
+): void {
+  for (const model of capabilities) {
+    if (!model.isDedicatedImageModel) continue;
+    const data: { pricingScheme?: PricingSchemeLine[]; passthrough?: string[] } = {};
+    if (model.pricingScheme?.length) data.pricingScheme = model.pricingScheme;
+    if (model.allowedPassthroughParameters?.length) {
+      data.passthrough = model.allowedPassthroughParameters;
+    }
+    if (data.pricingScheme || data.passthrough) {
+      providerEndpointsCacheRepo.set(providerId, configVersion, model.id, data);
+    }
+  }
+}
+
+function catalogFromLegacyOpenRouterCaches(configVersion: number): ProviderCatalog | null {
+  const chat = modelsCacheRepo.get();
+  const video = videoModelsCacheRepo.get();
+  const image = imagesModelsCacheRepo.get();
+  if (!chat || !video || !image) return null;
+  if (![chat, video, image].every((entry) => isFreshCache(entry.fetchedAt))) return null;
+
+  const byId = new Map<string, ModelCapabilities>();
+  for (const model of image.models) {
+    const capabilities = parseImageModelCapabilities(model);
+    const endpoint =
+      providerEndpointsCacheRepo.get('openrouter', configVersion, model.id) ??
+      endpointsCacheRepo.get(model.id);
+    applyEndpointMetadata(capabilities, endpoint);
+    persistEndpointMetadata('openrouter', configVersion, [capabilities]);
+    byId.set(capabilities.id, capabilities);
+  }
+  for (const model of video.models) {
+    const capabilities = parseVideoModelCapabilities(model);
+    if (!byId.has(capabilities.id)) byId.set(capabilities.id, capabilities);
+  }
+  for (const model of chat.models) {
+    const capabilities = parseModelCapabilities(model);
+    if (!byId.has(capabilities.id)) byId.set(capabilities.id, capabilities);
+  }
+
+  return {
+    capabilities: [...byId.values()],
+    counts: {
+      image: image.models.length,
+      video: video.models.length,
+      chat: chat.models.length,
+    },
+  };
+}
+
+async function getProviderCatalog(
+  context: ProviderContext,
+  forceRefresh = false,
+): Promise<ProviderCatalog> {
+  if (isMockMode()) return context.client.loadCatalog();
+
+  const { id, configVersion } = context.definition;
+  const cached = providerModelCacheRepo.get(id, configVersion);
+  if (!forceRefresh && cached && isFreshCache(cached.fetchedAt)) {
+    return { capabilities: cached.capabilities, counts: cached.counts };
+  }
+
+  // Migrate a legacy OpenRouter catalog only when all three raw catalogs are
+  // present and fresh. A partial or stale set must never become a merged catalog.
+  if (!forceRefresh && !cached && id === 'openrouter') {
+    const legacy = catalogFromLegacyOpenRouterCaches(configVersion);
+    if (legacy) {
+      providerModelCacheRepo.set(id, configVersion, legacy);
+      return legacy;
+    }
+  }
+
+  const catalog = await context.client.loadCatalog();
+  persistEndpointMetadata(id, configVersion, catalog.capabilities);
+  providerModelCacheRepo.set(id, configVersion, catalog);
+  return catalog;
+}
+
+/** Fetch the selected provider's normalized catalog without merging providers. */
+export async function getAllCapabilities(
+  forceRefresh = false,
+  providerId?: string,
+): Promise<ModelCapabilities[]> {
+  const context = await getProviderContext(providerId);
+  const catalog = await getProviderCatalog(context, forceRefresh);
+  return catalog.capabilities;
+}
+
+export async function getCapabilities(
+  modelId: string,
+  context?: ProviderContext,
+): Promise<ModelCapabilities> {
+  const resolved = context ?? (await getProviderContext());
+  const catalog = await getProviderCatalog(resolved);
+  const caps = catalog.capabilities.find((model) => model.id === modelId);
   if (!caps) {
     throw new AppError('model_unavailable', `Model ${modelId} not found in catalog`, 404);
   }
@@ -181,74 +266,63 @@ export async function getCapabilities(modelId: string): Promise<ModelCapabilitie
 }
 
 /**
- * Full model synchronization: refresh all three catalogs, enrich dedicated
- * image models with endpoint pricing/passthrough data, and record sync
- * metadata. Used by the manual "Update Models" button and the auto-sync.
+ * Full model synchronization: refresh the selected provider's complete
+ * normalized catalog and record version-scoped sync metadata.
  */
-export async function syncModels(trigger: 'auto' | 'manual'): Promise<ModelsSyncMeta> {
+export async function syncModels(
+  trigger: 'auto' | 'manual',
+  providerId?: string,
+): Promise<ModelsSyncMeta> {
   const startedAt = Date.now();
-  if (!isMockMode()) {
-    const client = getClient();
-    const [chatModels, videoModels, imageModels] = await Promise.all([
-      client.getModels(),
-      client.getVideoModels().catch(() => []),
-      client.getImagesModels().catch(() => []),
-    ]);
-    modelsCacheRepo.set(chatModels);
-    videoModelsCacheRepo.set(videoModels);
-    imagesModelsCacheRepo.set(imageModels);
-
-    // Enrich dedicated image models with pricing/passthrough (batched).
-    const ids = imageModels.map((m) => m.id).slice(0, 80);
-    for (let i = 0; i < ids.length; i += 8) {
-      await Promise.all(ids.slice(i, i + 8).map((id) => enrichImageModel(id)));
-    }
-
-    const meta: ModelsSyncMeta = {
-      syncedAt: new Date().toISOString(),
-      imageCount: imageModels.length,
-      videoCount: videoModels.length,
-      chatCount: chatModels.length,
-      durationMs: Date.now() - startedAt,
-      trigger,
-    };
-    modelsSyncRepo.set(meta);
-    logger.info('models.synced', { trigger, imageCount: meta.imageCount, videoCount: meta.videoCount });
-    return meta;
-  }
-
-  // Mock mode: populate caches from the mock provider.
-  modelsCacheRepo.set(mockProvider.getModels());
-  videoModelsCacheRepo.set(mockProvider.getVideoModels());
-  imagesModelsCacheRepo.set(mockProvider.getImagesModels());
+  const context = await getProviderContext(providerId);
+  const catalog = await getProviderCatalog(context, true);
   const meta: ModelsSyncMeta = {
     syncedAt: new Date().toISOString(),
-    imageCount: mockProvider.getImagesModels().length,
-    videoCount: mockProvider.getVideoModels().length,
-    chatCount: mockProvider.getModels().length,
+    imageCount: catalog.counts.image,
+    videoCount: catalog.counts.video,
+    chatCount: catalog.counts.chat,
     durationMs: Date.now() - startedAt,
     trigger,
   };
-  modelsSyncRepo.set(meta);
+  if (!isMockMode()) {
+    providerSyncRepo.set(context.definition.id, context.definition.configVersion, meta);
+  }
+  logger.info('models.synced', {
+    providerId: context.definition.id,
+    trigger,
+    imageCount: meta.imageCount,
+    videoCount: meta.videoCount,
+    chatCount: meta.chatCount,
+  });
   return meta;
 }
 
-/** Last sync metadata (or null when never synced). */
-export function getLastSync(): ModelsSyncMeta | null {
-  return modelsSyncRepo.get();
+/** Last version-scoped sync metadata, with legacy fallback for OpenRouter only. Mock mode never touches live sync metadata. */
+export function getLastSync(providerId?: string): ModelsSyncMeta | null {
+  if (isMockMode()) return null;
+  const id = providerId ?? settingsRepo.get().activeProviderId;
+  const definition = getProviderDefinition(id);
+  if (!definition) return null;
+  const scoped = providerSyncRepo.get(id, definition.configVersion);
+  if (scoped) return scoped;
+  return id === 'openrouter' ? modelsSyncRepo.get() : null;
 }
 
-/** Auto-sync when the cached catalog is older than MODELS_SYNC_MINUTES. */
-export async function autoSyncIfStale(): Promise<void> {
+/** Auto-sync when the selected provider's catalog is older than MODELS_SYNC_MINUTES. */
+export async function autoSyncIfStale(providerId?: string): Promise<void> {
   const minutes = Number(process.env.MODELS_SYNC_MINUTES ?? 15);
-  const last = modelsSyncRepo.get();
+  const id = providerId ?? settingsRepo.get().activeProviderId;
+  const last = getLastSync(id);
   const stale = !last || Date.now() - new Date(last.syncedAt).getTime() > minutes * 60_000;
   if (stale) {
     try {
-      await syncModels('auto');
+      await syncModels('auto', id);
     } catch (err) {
       // Never fail a read because auto-sync failed — serve the cache.
-      logger.warn('models.autosync_failed', { error: err instanceof Error ? err.message : 'unknown' });
+      logger.warn('models.autosync_failed', {
+        providerId: id,
+        error: err instanceof Error ? err.message : 'unknown',
+      });
     }
   }
 }
@@ -273,25 +347,54 @@ function assertSupported(value: string | undefined, supported: string[], label: 
 
 function validateImageRequest(caps: ModelCapabilities, input: ImageGenerationInput): void {
   if (!caps.supportsImageGeneration) {
-    throw new AppError('unsupported_parameter', `Model ${caps.id} cannot generate images`, 400, 'This model cannot generate images. Select an image model.');
+    throw new AppError(
+      'unsupported_parameter',
+      `Model ${caps.id} cannot generate images`,
+      400,
+      'This model cannot generate images. Select an image model.',
+    );
   }
-  if (input.referenceImages?.length && !caps.supportsImageInput) {
-    throw new AppError('unsupported_parameter', 'Model does not accept image input', 400, 'This model does not support reference images. Remove the uploaded image or pick an image-to-image model.');
+  if (input.referenceImages?.length && !caps.supportsReferenceImages) {
+    throw new AppError(
+      'unsupported_parameter',
+      'Model does not accept image input',
+      400,
+      'This model does not support reference images. Remove the uploaded image or pick an image-to-image model.',
+    );
   }
   // Dedicated models declare reference bounds (input_references min/max).
   if (caps.isDedicatedImageModel) {
     const refCount = input.referenceImages?.length ?? 0;
     if (caps.maxReferenceImages !== undefined && refCount > caps.maxReferenceImages) {
-      throw new AppError('unsupported_value', `Too many reference images (${refCount})`, 400, `This model supports at most ${caps.maxReferenceImages} reference image(s).`);
+      throw new AppError(
+        'unsupported_value',
+        `Too many reference images (${refCount})`,
+        400,
+        `This model supports at most ${caps.maxReferenceImages} reference image(s).`,
+      );
     }
-    if (caps.minReferenceImages !== undefined && caps.minReferenceImages > 0 && refCount < caps.minReferenceImages) {
-      throw new AppError('unsupported_value', `Requires ${caps.minReferenceImages} reference image(s)`, 400, `This model requires at least ${caps.minReferenceImages} reference image(s). Upload one to continue.`);
+    if (
+      caps.minReferenceImages !== undefined &&
+      caps.minReferenceImages > 0 &&
+      refCount < caps.minReferenceImages
+    ) {
+      throw new AppError(
+        'unsupported_value',
+        `Requires ${caps.minReferenceImages} reference image(s)`,
+        400,
+        `This model requires at least ${caps.minReferenceImages} reference image(s). Upload one to continue.`,
+      );
     }
   }
   assertSupported(input.aspectRatio, caps.supportedAspectRatios, 'aspect ratio');
   assertSupported(input.resolution, caps.supportedResolutions, 'resolution');
   if (input.n && input.n > caps.maxOutputs) {
-    throw new AppError('unsupported_parameter', `Model supports at most ${caps.maxOutputs} outputs`, 400, `This model supports at most ${caps.maxOutputs} output(s).`);
+    throw new AppError(
+      'unsupported_parameter',
+      `Model supports at most ${caps.maxOutputs} outputs`,
+      400,
+      `This model supports at most ${caps.maxOutputs} output(s).`,
+    );
   }
   if (input.negativePrompt && !caps.supportsNegativePrompt) {
     // Silently drop rather than fail — negative prompt is optional.
@@ -304,16 +407,36 @@ function validateImageRequest(caps: ModelCapabilities, input: ImageGenerationInp
 
 function validateVideoRequest(caps: ModelCapabilities, input: VideoGenerationInput): void {
   if (!caps.supportsVideoGeneration) {
-    throw new AppError('unsupported_parameter', `Model ${caps.id} cannot generate videos`, 400, 'This model cannot generate videos. Select a video model.');
+    throw new AppError(
+      'unsupported_parameter',
+      `Model ${caps.id} cannot generate videos`,
+      400,
+      'This model cannot generate videos. Select a video model.',
+    );
   }
   if (input.firstFrame && !caps.supportsFirstFrame) {
-    throw new AppError('unsupported_parameter', 'Model does not support first frame', 400, 'This model does not support a first-frame image. Remove it or pick a model that supports image-to-video.');
+    throw new AppError(
+      'unsupported_parameter',
+      'Model does not support first frame',
+      400,
+      'This model does not support a first-frame image. Remove it or pick a model that supports image-to-video.',
+    );
   }
   if (input.lastFrame && !caps.supportsLastFrame) {
-    throw new AppError('unsupported_parameter', 'Model does not support last frame', 400, 'This model does not support a last-frame image.');
+    throw new AppError(
+      'unsupported_parameter',
+      'Model does not support last frame',
+      400,
+      'This model does not support a last-frame image.',
+    );
   }
   if (input.referenceImages?.length && !caps.supportsReferenceImages) {
-    throw new AppError('unsupported_parameter', 'Model does not support reference images', 400, 'This model does not support reference images.');
+    throw new AppError(
+      'unsupported_parameter',
+      'Model does not support reference images',
+      400,
+      'This model does not support reference images.',
+    );
   }
   assertSupported(input.aspectRatio, caps.supportedAspectRatios, 'aspect ratio');
   assertSupported(input.resolution, caps.supportedResolutions, 'resolution');
@@ -327,7 +450,11 @@ function validateVideoRequest(caps: ModelCapabilities, input: VideoGenerationInp
       { supported: caps.supportedSizes },
     );
   }
-  if (typeof input.duration === 'number' && caps.supportedDurations.length > 0 && !caps.supportedDurations.includes(input.duration)) {
+  if (
+    typeof input.duration === 'number' &&
+    caps.supportedDurations.length > 0 &&
+    !caps.supportedDurations.includes(input.duration)
+  ) {
     throw new AppError(
       'unsupported_value',
       `Duration ${input.duration}s not supported`,
@@ -357,14 +484,13 @@ export interface ImageGenerationResponse {
  */
 const inFlight = new Map<string, Promise<ImageGenerationResponse>>();
 
-function imageRequestHash(model: string, input: ImageGenerationInput): string {
+function imageRequestHash(providerId: string, model: string, input: ImageGenerationInput): string {
   // Data URLs are huge — hash them, never store them.
-  const crypto = require('crypto') as typeof import('crypto');
   const refs = (input.referenceImages ?? []).map((r) => r.url.slice(0, 128)).join('|');
-  return crypto
-    .createHash('sha256')
+  return createHash('sha256')
     .update(
       JSON.stringify({
+        providerId,
         model,
         prompt: input.prompt,
         a: input.aspectRatio,
@@ -385,17 +511,22 @@ function imageRequestHash(model: string, input: ImageGenerationInput): string {
 }
 
 export async function generateImage(input: ImageGenerationInput): Promise<ImageGenerationResponse> {
-  const caps = await getCapabilities(input.model);
+  const context = await getProviderContext();
+  const caps = await getCapabilities(input.model, context);
   validateImageRequest(caps, input);
 
-  const hash = imageRequestHash(input.model, input);
+  const hash = imageRequestHash(context.definition.id, input.model, input);
   const existing = inFlight.get(hash);
   if (existing) {
-    logger.info('image.dedup_inflight', { model: input.model, hash });
+    logger.info('image.dedup_inflight', {
+      providerId: context.definition.id,
+      model: input.model,
+      hash,
+    });
     return existing;
   }
 
-  const task = generateImageInner(caps, input, hash);
+  const task = generateImageInner(caps, input, hash, context);
   inFlight.set(hash, task);
   try {
     return await task;
@@ -408,8 +539,8 @@ async function generateImageInner(
   caps: ModelCapabilities,
   input: ImageGenerationInput,
   hash: string,
+  context: ProviderContext,
 ): Promise<ImageGenerationResponse> {
-
   const generation = generationRepo.create({
     type: input.referenceImages?.length ? 'image-to-image' : 'text-to-image',
     mediaKind: 'image',
@@ -435,26 +566,17 @@ async function generateImageInner(
     // Route by catalog origin (not model lists): dedicated-catalog models
     // use the Images API; chat-completions image models use modalities.
     // Both builders validate capabilities and DROP unsupported parameters
-    // before any paid call is made.
-    let result: { images: Array<{ url: string }>; usage?: { cost?: number; prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }; provider?: string };
-    let diagnostics: { sent: string[]; dropped: string[] };
-    if (caps.isDedicatedImageModel && !isMockMode()) {
-      const built = buildDedicatedImageRequest(caps, input);
-      diagnostics = { sent: Object.keys(built.body), dropped: built.dropped };
-      result = await getClient().generateImageWithBody(caps.id, built.body);
-    } else if (caps.isDedicatedImageModel) {
-      const built = buildDedicatedImageRequest(caps, input);
-      diagnostics = { sent: Object.keys(built.body), dropped: built.dropped };
-      result = await mockProvider.generateImageWithBody(caps.id, built.body);
-    } else if (!isMockMode()) {
-      const built = buildChatImageRequest(caps, input);
-      diagnostics = { sent: Object.keys(built.body), dropped: built.dropped };
-      result = await getClient().generateChatImageWithBody(caps.id, built.body);
-    } else {
-      const built = buildChatImageRequest(caps, input);
-      diagnostics = { sent: Object.keys(built.body), dropped: built.dropped };
-      result = await mockProvider.generateChatImageWithBody(caps.id, built.body);
-    }
+    // before any paid call is made. Mock and real contexts share this path.
+    const dedicated = caps.isDedicatedImageModel;
+    const built = dedicated
+      ? buildDedicatedImageRequest(caps, input)
+      : buildChatImageRequest(caps, input);
+    const diagnostics = { sent: Object.keys(built.body), dropped: built.dropped };
+    const result = await context.client.generateImage(
+      caps.id,
+      built.body,
+      dedicated ? 'images' : 'chat',
+    );
 
     logger.info('image.request_built', {
       model: caps.id,
@@ -495,14 +617,25 @@ async function generateImageInner(
     });
 
     if (cost !== undefined) {
-      usageRepo.add({ generationId: generation.id, model: caps.id, mediaKind: 'image', costEstimate: cost });
+      usageRepo.add({
+        generationId: generation.id,
+        model: caps.id,
+        mediaKind: 'image',
+        costEstimate: cost,
+      });
     }
 
-    logger.info('image.generated', { generationId: generation.id, model: caps.id, durationMs, images: media.length });
+    logger.info('image.generated', {
+      generationId: generation.id,
+      model: caps.id,
+      durationMs,
+      images: media.length,
+    });
 
     return { generation: updated ?? generation, media };
   } catch (err) {
-    const appErr = err instanceof AppError ? err : new AppError('generation_failed', String(err), 500);
+    const appErr =
+      err instanceof AppError ? err : new AppError('generation_failed', String(err), 500);
     generationRepo.update(generation.id, {
       status: 'failed',
       completedAt: new Date().toISOString(),
@@ -528,7 +661,8 @@ async function generateImageInner(
  */
 export function reapStaleJobs(): number {
   const staleMinutes = Number(process.env.JOB_STALE_MINUTES ?? 120);
-  const cutoff = Date.now() - (Number.isFinite(staleMinutes) && staleMinutes > 0 ? staleMinutes : 120) * 60_000;
+  const cutoff =
+    Date.now() - (Number.isFinite(staleMinutes) && staleMinutes > 0 ? staleMinutes : 120) * 60_000;
   let reaped = 0;
 
   for (const job of jobRepo.active()) {
@@ -539,7 +673,8 @@ export function reapStaleJobs(): number {
         error: {
           code: 'job_expired',
           message: `Job did not reach a terminal state within ${staleMinutes} minutes`,
-          userMessage: 'This job expired before completing (provider timeout or app restart). You can retry it.',
+          userMessage:
+            'This job expired before completing (provider timeout or app restart). You can retry it.',
           retryable: true,
         },
       });
@@ -565,8 +700,55 @@ export function reapStaleJobs(): number {
 
 // ── Video job flow ──────────────────────────────────────────────────────────
 
+function snapshotForJob(job: GenerationJob): ProviderSnapshot {
+  if (job.providerSnapshot) return job.providerSnapshot;
+  const providerId = job.providerId ?? 'openrouter';
+  const registered = getProviderDefinition(providerId);
+  return {
+    providerId,
+    kind: registered?.kind ?? OPENROUTER_PROVIDER.kind,
+    baseUrl: registered?.baseUrl ?? OPENROUTER_PROVIDER.baseUrl,
+    configVersion: registered?.configVersion ?? OPENROUTER_PROVIDER.configVersion,
+    videoContract: registered?.videoContract ?? OPENROUTER_PROVIDER.videoContract,
+    model: job.model,
+  };
+}
+
+async function getJobProviderContext(job: GenerationJob): Promise<ProviderContext> {
+  const snapshot = snapshotForJob(job);
+  return getProviderContext(snapshot.providerId, snapshot);
+}
+
+function jobProviderUnavailableError(job: GenerationJob): GenerationJob['error'] {
+  const providerId = job.providerSnapshot?.providerId ?? job.providerId ?? 'openrouter';
+  return {
+    code: 'job_provider_unavailable',
+    message: `Provider ${providerId} is unavailable for job ${job.id}`,
+    userMessage:
+      'This job’s original API provider or key is no longer available. Reconnect that provider in Settings → API before retrying.',
+    retryable: false,
+  };
+}
+
+function persistJobProviderFailure(job: GenerationJob): GenerationJob {
+  const error = jobProviderUnavailableError(job);
+  const updated = jobRepo.update(job.id, { status: 'failed', error });
+  if (job.generationId) {
+    generationRepo.update(job.generationId, { status: 'failed', error });
+  }
+  return updated ?? { ...job, status: 'failed', error };
+}
+
+function isJobProviderUnavailable(err: unknown): err is AppError {
+  return (
+    err instanceof AppError &&
+    (err.code === 'missing_api_key' || err.code === 'provider_unavailable')
+  );
+}
+
 export async function createVideoJob(input: VideoGenerationInput): Promise<GenerationJob> {
-  const caps = await getCapabilities(input.model);
+  const context = await getProviderContext();
+  const caps = await getCapabilities(input.model, context);
   validateVideoRequest(caps, input);
 
   const generation = generationRepo.create({
@@ -591,9 +773,11 @@ export async function createVideoJob(input: VideoGenerationInput): Promise<Gener
   promptHistoryRepo.add(input.prompt, caps.id, generation.type);
 
   try {
-    const handle = await provider().createVideoJob({ ...input, size: input.size });
+    const handle = await context.client.createVideoJob({ ...input, size: input.size });
     const job = jobRepo.create({
       providerJobId: handle.jobId,
+      providerId: context.definition.id,
+      providerSnapshot: snapshotFor(context, caps.id),
       type: generation.type,
       mediaKind: 'video',
       model: caps.id,
@@ -603,10 +787,16 @@ export async function createVideoJob(input: VideoGenerationInput): Promise<Gener
       status: handle.status,
       generationId: generation.id,
     });
-    logger.info('video.job_created', { jobId: job.id, providerJobId: handle.jobId, model: caps.id });
+    logger.info('video.job_created', {
+      jobId: job.id,
+      providerId: context.definition.id,
+      providerJobId: handle.jobId,
+      model: caps.id,
+    });
     return job;
   } catch (err) {
-    const appErr = err instanceof AppError ? err : new AppError('generation_failed', String(err), 500);
+    const appErr =
+      err instanceof AppError ? err : new AppError('generation_failed', String(err), 500);
     generationRepo.update(generation.id, {
       status: 'failed',
       completedAt: new Date().toISOString(),
@@ -621,21 +811,41 @@ export async function createVideoJob(input: VideoGenerationInput): Promise<Gener
   }
 }
 
+const inFlightVideoPolls = new Map<string, Promise<GenerationJob>>();
+
 /**
  * Poll a video job: checks provider status, and on completion downloads the
  * video into local storage and finalizes the generation record.
  * Called by GET /api/video/[id] — safe to call repeatedly.
  */
-export async function pollVideoJob(jobId: string): Promise<GenerationJob> {
+export function pollVideoJob(jobId: string): Promise<GenerationJob> {
+  const existing = inFlightVideoPolls.get(jobId);
+  if (existing) return existing;
+
+  const operation = pollVideoJobOnce(jobId).finally(() => {
+    inFlightVideoPolls.delete(jobId);
+  });
+  inFlightVideoPolls.set(jobId, operation);
+  return operation;
+}
+
+async function pollVideoJobOnce(jobId: string): Promise<GenerationJob> {
   const job = jobRepo.get(jobId);
   if (!job) throw new AppError('not_found', `Job ${jobId} not found`, 404);
 
-  if (job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled' || job.status === 'expired') {
+  if (
+    job.status === 'completed' ||
+    job.status === 'failed' ||
+    job.status === 'cancelled' ||
+    job.status === 'expired'
+  ) {
     return job; // terminal — no provider call
   }
 
   try {
-    const status = await provider().getVideoJob(job.providerJobId ?? '');
+    const context = await getJobProviderContext(job);
+    const model = job.providerSnapshot?.model ?? job.model;
+    const status = await context.client.getVideoJob(job.providerJobId ?? '', model);
 
     if (status.status === 'completed') {
       // Resolve the video buffer. unsigned_urls entries are NOT guaranteed to
@@ -646,21 +856,31 @@ export async function pollVideoJob(jobId: string): Promise<GenerationJob> {
       //   • if a direct download still 401s, downloadVideo() itself falls
       //     back to the content endpoint transparently.
       // Mock mode returns a data URL directly.
-      const client = new OpenRouterClient(credentialStore.getApiKey() ?? '');
       const urls = status.videoUrls ?? [];
       let buf: Buffer | undefined;
       if (status.videoUrl?.startsWith('data:')) {
         buf = Buffer.from(status.videoUrl.slice(status.videoUrl.indexOf(',') + 1), 'base64');
       } else if (status.videoUrl && !isAuthRequiredUrl(status.videoUrl)) {
-        buf = await client.downloadVideo(status.videoUrl, { providerJobId: job.providerJobId ?? undefined, index: urls.indexOf(status.videoUrl) });
+        buf = await context.client.downloadVideo(status.videoUrl, {
+          providerJobId: job.providerJobId ?? undefined,
+          index: urls.indexOf(status.videoUrl),
+          model,
+        });
       }
       if (!buf && job.providerJobId) {
-        const startIndex = status.videoUrl && urls.length > 0 ? Math.max(0, urls.indexOf(status.videoUrl)) : 0;
+        const startIndex =
+          status.videoUrl && urls.length > 0 ? Math.max(0, urls.indexOf(status.videoUrl)) : 0;
         if (!buf && status.videoUrl) {
-          logger.warn('video.completed_without_url', { jobId: job.id, providerJobId: job.providerJobId });
+          logger.warn('video.completed_without_url', {
+            jobId: job.id,
+            providerJobId: job.providerJobId,
+          });
         }
         try {
-          buf = await client.downloadVideoContent(job.providerJobId, startIndex);
+          buf = await context.client.downloadVideoContent(job.providerJobId, {
+            index: startIndex,
+            model,
+          });
         } catch (err) {
           if (buf) throw err;
           // Content endpoint failed too — last resort: try every unsigned URL.
@@ -668,7 +888,10 @@ export async function pollVideoJob(jobId: string): Promise<GenerationJob> {
             const u = urls[i];
             if (!u) continue;
             try {
-              buf = await client.downloadVideo(u, { providerJobId: job.providerJobId });
+              buf = await context.client.downloadVideo(u, {
+                providerJobId: job.providerJobId,
+                model,
+              });
             } catch {
               // try next URL
             }
@@ -692,7 +915,11 @@ export async function pollVideoJob(jobId: string): Promise<GenerationJob> {
         prompt: job.prompt,
         negativePrompt: job.negativePrompt,
         model: job.model,
-        provider: job.model.split('/')[0] ?? 'openrouter',
+        provider:
+          job.providerSnapshot?.providerId ??
+          job.providerId ??
+          job.model.split('/')[0] ??
+          'openrouter',
         settings: job.settings,
         url: `/api/media/${job.id}/file`,
         filePath: saved.filePath,
@@ -700,6 +927,7 @@ export async function pollVideoJob(jobId: string): Promise<GenerationJob> {
         aspectRatio: (job.settings.aspectRatio as string) ?? undefined,
         duration: (job.settings.duration as number) ?? undefined,
         seed: (job.settings.seed as number) ?? undefined,
+        costEstimate: status.cost,
       });
       mediaRepo.update(asset.id, { url: `/api/media/${asset.id}/file` });
 
@@ -714,6 +942,15 @@ export async function pollVideoJob(jobId: string): Promise<GenerationJob> {
           status: 'completed',
           completedAt: new Date().toISOString(),
           mediaIds: [asset.id],
+          costEstimate: status.cost,
+        });
+      }
+      if (status.cost !== undefined && job.generationId) {
+        usageRepo.add({
+          generationId: job.generationId,
+          model: job.model,
+          mediaKind: 'video',
+          costEstimate: status.cost,
         });
       }
       logger.info('video.completed', { jobId: job.id });
@@ -721,7 +958,12 @@ export async function pollVideoJob(jobId: string): Promise<GenerationJob> {
     }
 
     if (status.status === 'failed') {
-      const appErr = new AppError('generation_failed', status.error ?? 'Video generation failed', 502, 'Video generation failed on the provider side. You can retry the job.');
+      const appErr = new AppError(
+        'generation_failed',
+        status.error ?? 'Video generation failed',
+        502,
+        'Video generation failed on the provider side. You can retry the job.',
+      );
       const updatedJob = jobRepo.update(job.id, {
         status: 'failed',
         error: {
@@ -745,6 +987,14 @@ export async function pollVideoJob(jobId: string): Promise<GenerationJob> {
       }) ?? job
     );
   } catch (err) {
+    if (isJobProviderUnavailable(err)) {
+      logger.warn('video.job_provider_unavailable', {
+        jobId: job.id,
+        providerId: job.providerSnapshot?.providerId ?? job.providerId ?? 'openrouter',
+        code: err.code,
+      });
+      return persistJobProviderFailure(job);
+    }
     // Transient polling errors must not kill the job — keep it alive.
     if (err instanceof AppError && err.retryable) {
       logger.warn('video.poll_transient_error', { jobId: job.id, code: err.code });
@@ -762,22 +1012,28 @@ export async function retryVideoJob(jobId: string): Promise<GenerationJob> {
     throw new AppError('invalid_input', 'Only failed or cancelled jobs can be retried', 400);
   }
 
-  const handle = await provider().createVideoJob({
-    model: job.model,
-    prompt: job.prompt,
-    negativePrompt: job.negativePrompt,
-    ...(job.settings as Partial<VideoGenerationInput>),
-  });
+  try {
+    const context = await getJobProviderContext(job);
+    const handle = await context.client.createVideoJob({
+      ...(job.settings as Partial<VideoGenerationInput>),
+      model: job.providerSnapshot?.model ?? job.model,
+      prompt: job.prompt,
+      negativePrompt: job.negativePrompt,
+    });
 
-  return (
-    jobRepo.update(job.id, {
-      providerJobId: handle.jobId,
-      status: handle.status,
-      error: undefined,
-      progress: undefined,
-      retryCount: job.retryCount + 1,
-    }) ?? job
-  );
+    return (
+      jobRepo.update(job.id, {
+        providerJobId: handle.jobId,
+        status: handle.status,
+        error: undefined,
+        progress: undefined,
+        retryCount: job.retryCount + 1,
+      }) ?? job
+    );
+  } catch (err) {
+    if (isJobProviderUnavailable(err)) persistJobProviderFailure(job);
+    throw err;
+  }
 }
 
 export function cancelVideoJob(jobId: string): GenerationJob {
@@ -797,7 +1053,8 @@ const ACTION_INSTRUCTIONS: Record<string, string> = {
     'Fix grammar, clarity, and vague wording in the prompt while preserving the user intent. Output ONLY the improved prompt text.',
   rewrite:
     'Rewrite the prompt with a fresh creative angle while preserving the core subject. Output ONLY the rewritten prompt text.',
-  translate: 'Translate the prompt into the requested language. Output ONLY the translated prompt text.',
+  translate:
+    'Translate the prompt into the requested language. Output ONLY the translated prompt text.',
 };
 
 export async function enhancePrompt(
@@ -811,33 +1068,57 @@ export async function enhancePrompt(
     return { original: prompt, enhanced };
   }
 
-  const settings = settingsRepo.get();
-  const client = getClient();
+  const context = await getProviderContext();
+  const preferredAssistantModel = context.preferences.assistantModel?.trim();
+  const assistantModel =
+    preferredAssistantModel ||
+    (context.definition.id === OPENROUTER_PROVIDER.id
+      ? settingsRepo.get().assistantModel?.trim() || DEFAULT_SETTINGS.assistantModel
+      : undefined);
+  if (!assistantModel) {
+    throw new AppError(
+      'assistant_model_required',
+      `No assistant model configured for ${context.definition.id}`,
+      400,
+    );
+  }
   const system = `You are a professional prompt engineer for AI ${kind} generation. ${ACTION_INSTRUCTIONS[action] ?? ACTION_INSTRUCTIONS.enhance}${
     targetLanguage ? ` Target language: ${targetLanguage}.` : ''
   }`;
-  const { text } = await client.completeText(
+  const { text } = await context.client.completeText(
     [
       { role: 'system', content: system },
       { role: 'user', content: prompt },
     ],
-    { model: settings.assistantModel, temperature: 0.7 },
+    {
+      model: assistantModel,
+      temperature: 0.7,
+    },
   );
 
   const cleaned = text.trim().replace(/^["']|["']$/g, '');
   if (!cleaned) {
-    throw new AppError('assistant_failed', 'Assistant returned empty response', 502, 'The prompt assistant returned an empty response. Try again.');
+    throw new AppError(
+      'assistant_failed',
+      'Assistant returned empty response',
+      502,
+      'The prompt assistant returned an empty response. Try again.',
+    );
   }
   return { original: prompt, enhanced: cleaned };
 }
 
 // ── API key ─────────────────────────────────────────────────────────────────
 
-export async function validateApiKey(): Promise<{ valid: boolean; label?: string }> {
+export async function validateApiKey(
+  providerId?: string,
+): Promise<{ valid: boolean; label?: string }> {
   if (isMockMode()) return { valid: true, label: 'mock' };
-  const key = credentialStore.getApiKey();
-  if (!key) return { valid: false };
-  const result = await new OpenRouterClient(key).validateApiKey();
-  if (result.valid) credentialStore.markValidated();
+  const id = providerId ?? settingsRepo.get().activeProviderId;
+  if (!getProviderDefinition(id)) throw unknownProviderError(id);
+  if (credentialStore.getState(id).status === 'not-configured') return { valid: false };
+  const context = await getProviderContext(id);
+  const result = await context.client.validateApiKey();
+  if (result.valid) credentialStore.markValidated(context.definition.id);
   return { valid: result.valid, label: result.label };
 }

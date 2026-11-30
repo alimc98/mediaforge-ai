@@ -15,7 +15,11 @@ import type {
   OpenRouterVideoModel,
   VideoGenerationRequest,
 } from '@/lib/types';
-import type { ImageGenerationResult, VideoJobHandle, VideoJobStatus } from '@/lib/openrouter/client';
+import type {
+  ImageGenerationResult,
+  VideoJobHandle,
+  VideoJobStatus,
+} from '@/lib/openrouter/client';
 
 /** In-memory mock video jobs — kept on globalThis so the state survives
  *  Next.js dev-mode module re-evaluation (each route bundle gets a fresh
@@ -32,22 +36,11 @@ function hash(s: string): number {
   return h;
 }
 
-function svgImage(prompt: string, w: number, h: number): string {
-  const short = prompt.slice(0, 60).replace(/[<>&]/g, '');
-  const hue = Math.abs(hash(prompt)) % 360;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">
-  <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="hsl(${hue},70%,55%)"/>
-      <stop offset="100%" stop-color="hsl(${(hue + 60) % 360},70%,35%)"/>
-    </linearGradient>
-  </defs>
-  <rect width="100%" height="100%" fill="url(#g)"/>
-  <circle cx="${w * 0.7}" cy="${h * 0.3}" r="${Math.min(w, h) * 0.18}" fill="rgba(255,255,255,0.25)"/>
-  <text x="50%" y="50%" text-anchor="middle" fill="white" font-family="system-ui" font-size="${Math.max(14, Math.min(w, h) / 22)}" opacity="0.9">MOCK</text>
-  <text x="50%" y="58%" text-anchor="middle" fill="white" font-family="system-ui" font-size="${Math.max(10, Math.min(w, h) / 40)}" opacity="0.75">${short}</text>
-</svg>`;
-  return `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
+const MOCK_IMAGE_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
+
+function mockImage(): string {
+  return MOCK_IMAGE_DATA_URL;
 }
 
 function parseDims(resolution?: string, aspectRatio?: string): { w: number; h: number } {
@@ -70,7 +63,11 @@ export const mockProvider = {
         description:
           'Mock text-to-image model. Supports aspect ratios 1:1, 16:9, 9:16, 4:3 and resolutions 512x512, 1024x1024. Supports negative prompt, seed, quality and n.',
         context_length: 4096,
-        architecture: { modality: 'text->image', input_modalities: ['text'], output_modalities: ['image'] },
+        architecture: {
+          modality: 'text->image',
+          input_modalities: ['text'],
+          output_modalities: ['image'],
+        },
         pricing: { prompt: '0.000002', completion: '0.000008', image_output: '0.00003' },
         supported_parameters: ['negative_prompt', 'seed', 'n', 'quality'],
       },
@@ -81,7 +78,11 @@ export const mockProvider = {
         description:
           'Mock image-to-image editing model. Accepts image input, aspect ratios 1:1, 3:2, 2:3, resolution 1024x1024, seed and strength.',
         context_length: 4096,
-        architecture: { modality: 'image,text->image', input_modalities: ['text', 'image'], output_modalities: ['image'] },
+        architecture: {
+          modality: 'image,text->image',
+          input_modalities: ['text', 'image'],
+          output_modalities: ['image'],
+        },
         pricing: { prompt: '0.000003', completion: '0.000009', image_output: '0.00003' },
         supported_parameters: ['seed', 'strength', 'image'],
       },
@@ -91,7 +92,11 @@ export const mockProvider = {
         created: now,
         description: 'Mock assistant model for prompt enhancement.',
         context_length: 128000,
-        architecture: { modality: 'text->text', input_modalities: ['text'], output_modalities: ['text'] },
+        architecture: {
+          modality: 'text->text',
+          input_modalities: ['text'],
+          output_modalities: ['text'],
+        },
         pricing: { prompt: '0', completion: '0' },
         supported_parameters: [],
       },
@@ -112,7 +117,10 @@ export const mockProvider = {
         description: 'Mock flagship image model with full parameter support.',
         architecture: { input_modalities: ['text', 'image'], output_modalities: ['image'] },
         supported_parameters: {
-          aspect_ratio: { type: 'enum', values: ['1:1', '4:3', '3:4', '3:2', '2:3', '16:9', '9:16', '21:9', 'auto'] },
+          aspect_ratio: {
+            type: 'enum',
+            values: ['1:1', '4:3', '3:4', '3:2', '2:3', '16:9', '9:16', '21:9', 'auto'],
+          },
           output_format: { type: 'enum', values: ['png', 'jpeg'] },
           n: { type: 'range', min: 1, max: 1 },
           input_references: { type: 'range', min: 0, max: 8 },
@@ -128,7 +136,10 @@ export const mockProvider = {
         description: 'Mock image model with quality, background and compression parameters.',
         architecture: { input_modalities: ['text', 'image'], output_modalities: ['image'] },
         supported_parameters: {
-          aspect_ratio: { type: 'enum', values: ['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16', '21:9', 'auto'] },
+          aspect_ratio: {
+            type: 'enum',
+            values: ['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16', '21:9', 'auto'],
+          },
           quality: { type: 'enum', values: ['auto', 'low', 'medium', 'high'] },
           background: { type: 'enum', values: ['auto', 'opaque'] },
           n: { type: 'range', min: 1, max: 10 },
@@ -142,7 +153,8 @@ export const mockProvider = {
         id: 'mock/style-refs',
         name: 'Mock Style Refs (requires references)',
         created: Date.now() / 1000,
-        description: 'Mock style-consistent model that requires at least one style reference image.',
+        description:
+          'Mock style-consistent model that requires at least one style reference image.',
         architecture: { input_modalities: ['text', 'image'], output_modalities: ['image'] },
         supported_parameters: {
           aspect_ratio: { type: 'enum', values: ['1:1', '2:1', '1:2', '16:9', '9:16', 'auto'] },
@@ -160,32 +172,44 @@ export const mockProvider = {
    * validated/whitelisted by the request-builder), mirroring production
    * exactly: same code path, same parameter shape, no credits.
    */
-  async generateImageWithBody(modelId: string, body: Record<string, unknown>): Promise<ImageGenerationResult> {
+  async generateImageWithBody(
+    modelId: string,
+    body: Record<string, unknown>,
+  ): Promise<ImageGenerationResult> {
     await delay(1400);
     const prompt = String(body.prompt ?? 'mock');
     const aspectRatio = typeof body.aspect_ratio === 'string' ? body.aspect_ratio : undefined;
     const { w, h } = parseDims(undefined, aspectRatio);
     const n = typeof body.n === 'number' ? body.n : 1;
-    const refs = Array.isArray(body.input_references) ? (body.input_references as unknown[]).length : 0;
+    const refs = Array.isArray(body.input_references)
+      ? (body.input_references as unknown[]).length
+      : 0;
     const label = refs > 0 ? `${prompt} (i2i, ${refs} ref)` : `${prompt} (dedicated)`;
     return {
-      images: Array.from({ length: n }, () => ({ url: svgImage(label, w, h) })),
+      images: Array.from({ length: n }, () => ({ url: mockImage() })),
       usage: { prompt_tokens: 15, completion_tokens: 0, total_tokens: 15, cost: 0.07 * n },
     };
   },
 
   /** Chat-completions image mock — receives the BUILT request body. */
-  async generateChatImageWithBody(modelId: string, body: Record<string, unknown>): Promise<ImageGenerationResult> {
+  async generateChatImageWithBody(
+    modelId: string,
+    body: Record<string, unknown>,
+  ): Promise<ImageGenerationResult> {
     await delay(1200);
-    const messages = Array.isArray(body.messages) ? (body.messages as Array<{ content?: unknown }>) : [];
+    const messages = Array.isArray(body.messages)
+      ? (body.messages as Array<{ content?: unknown }>)
+      : [];
     const first = messages[0];
-    const parts = Array.isArray(first?.content) ? (first!.content as Array<Record<string, unknown>>) : [];
+    const parts = Array.isArray(first?.content)
+      ? (first!.content as Array<Record<string, unknown>>)
+      : [];
     const textPart = parts.find((p) => p.type === 'text');
     const prompt = typeof textPart?.text === 'string' ? textPart.text : 'mock';
     const imageParts = parts.filter((p) => p.type === 'image_url');
     const label = imageParts.length > 0 ? `${prompt} (i2i chat)` : prompt;
     return {
-      images: [{ url: svgImage(label, 1024, 1024) }],
+      images: [{ url: mockImage() }],
       usage: { prompt_tokens: 20, completion_tokens: 0, total_tokens: 20, cost: 0.04 },
     };
   },
@@ -247,7 +271,8 @@ export const mockProvider = {
     if (!job) return { status: 'failed', error: 'Unknown mock job' };
     const elapsed = Date.now() - job.createdAt;
     if (elapsed < 4000) return { status: 'queued' };
-    if (elapsed < 9000) return { status: 'processing', progress: Math.min(0.9, (elapsed - 4000) / 5000) };
+    if (elapsed < 9000)
+      return { status: 'processing', progress: Math.min(0.9, (elapsed - 4000) / 5000) };
     return {
       status: 'completed',
       progress: 1,

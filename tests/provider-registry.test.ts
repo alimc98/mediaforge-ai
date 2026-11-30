@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   APX24_PROVIDER,
+  BANANAAI_PROVIDER,
   HORMOUZ_PROVIDER,
   OPENROUTER_PROVIDER,
   getProviderDefinition,
@@ -9,6 +10,20 @@ import {
 } from '@/lib/providers/registry';
 
 describe('provider registry', () => {
+  it('exposes BananaAI as an immutable built-in with its documented base URL', () => {
+    expect(BANANAAI_PROVIDER).toMatchObject({
+      id: 'bananaai',
+      name: 'BananaAI',
+      kind: 'bananaai',
+      baseUrl: 'https://api.bananaai.ir/api/v1',
+      builtIn: true,
+      videoContract: 'bananaai',
+      configVersion: 1,
+      logo: '/providers/bananaai.svg',
+    });
+    expect(Object.isFrozen(BANANAAI_PROVIDER)).toBe(true);
+  });
+
   it('exposes Hormouz as an immutable built-in with predictions video contract', () => {
     expect(HORMOUZ_PROVIDER).toMatchObject({
       id: 'hormouz',
@@ -53,6 +68,7 @@ describe('provider registry', () => {
       'openrouter',
       'apx24',
       'hormouz',
+      'bananaai',
     ]);
   });
 

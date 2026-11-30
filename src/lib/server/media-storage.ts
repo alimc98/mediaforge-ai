@@ -33,18 +33,33 @@ export interface MediaStorage {
   clearCache(): Promise<void>;
 }
 
-function extFromDataUrl(dataUrl: string): string {
+const RASTER_EXTENSIONS: Record<string, string> = {
+  png: 'png',
+  jpeg: 'jpg',
+  webp: 'webp',
+  gif: 'gif',
+};
+
+function rasterExtFromDataUrl(dataUrl: string): string {
   const m = dataUrl.match(/^data:image\/([a-z0-9+.-]+);/i);
-  if (!m) return 'png';
-  const t = m[1]!.toLowerCase();
-  if (t === 'jpeg') return 'jpg';
-  if (t === 'svg+xml') return 'svg';
-  return t;
+  const ext = m ? RASTER_EXTENSIONS[m[1]!.toLowerCase()] : undefined;
+  if (!ext) {
+    throw new AppError(
+      'unsupported_media_type',
+      'Only PNG, JPEG, WebP, or GIF images can be saved',
+      502,
+      'The AI provider returned an unsupported image. Use PNG, JPEG, or WebP.',
+    );
+  }
+  return ext;
 }
 
 class LocalMediaStorage implements MediaStorage {
   async saveImage(data: Buffer, ext: string): Promise<SavedMedia> {
-    return this.write(data, `img-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${sanitizeFilename(ext)}`);
+    return this.write(
+      data,
+      `img-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${sanitizeFilename(ext)}`,
+    );
   }
 
   async saveVideo(data: Buffer): Promise<SavedMedia> {
@@ -59,7 +74,8 @@ class LocalMediaStorage implements MediaStorage {
     const base64 = dataUrl.slice(commaIdx + 1);
     const buf = Buffer.from(base64, 'base64');
     if (buf.length === 0) throw new AppError('invalid_input', 'Empty image data', 400);
-    return this.write(buf, `img-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${extFromDataUrl(dataUrl)}`);
+    const ext = rasterExtFromDataUrl(dataUrl);
+    return this.write(buf, `img-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`);
   }
 
   private async write(data: Buffer, filename: string): Promise<SavedMedia> {
@@ -73,7 +89,11 @@ class LocalMediaStorage implements MediaStorage {
       return { filePath: rel, size: data.length };
     } catch (err) {
       if (err instanceof AppError) throw err;
-      throw new AppError('storage_error', `Failed to write media: ${err instanceof Error ? err.message : 'unknown'}`, 500);
+      throw new AppError(
+        'storage_error',
+        `Failed to write media: ${err instanceof Error ? err.message : 'unknown'}`,
+        500,
+      );
     }
   }
 

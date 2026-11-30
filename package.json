@@ -2,7 +2,7 @@
   "name": "mediaforge-ai",
   "version": "1.0.0",
   "private": true,
-  "description": "MediaForge AI — Professional AI Media Studio powered by OpenRouter",
+  "description": "MediaForge AI — Professional AI Media Studio with OpenRouter and APX24 providers",
   "main": "electron/main.js",
   "engines": {
     "node": ">=18.17.0",
@@ -20,7 +20,7 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "electron:dev": "concurrently -k \"node scripts/next-launcher.js dev --mock --host 127.0.0.1 --port 3000\" \"wait-on http://127.0.0.1:3000 && cross-env MEDIAFORGE_DEV=1 MEDIAFORGE_PORT=3000 electron .\"",
-    "electron:build": "next build && electron-builder --win",
+    "electron:build": "next build && node scripts/stage-standalone.js && electron-builder --win",
     "postinstall": "electron-builder install-app-deps || exit 0"
   },
   "dependencies": {
@@ -67,7 +67,7 @@
     },
     "files": [
       "electron/**/*",
-      ".next/**/*",
+      ".next/standalone/**/*",
       "package.json"
     ],
     "win": {

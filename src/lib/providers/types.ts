@@ -10,8 +10,8 @@ export type FetchImplementation = (
   init?: RequestInit & { maxBytes?: number },
 ) => Promise<Response>;
 
-export type ProviderKind = 'openrouter' | 'apx24' | 'openai-compatible' | 'hormouz';
-export type ProviderVideoContract = 'openrouter' | 'apx' | 'hormouz' | 'none';
+export type ProviderKind = 'openrouter' | 'apx24' | 'openai-compatible' | 'hormouz' | 'bananaai';
+export type ProviderVideoContract = 'openrouter' | 'apx' | 'hormouz' | 'bananaai' | 'none';
 
 export interface ProviderDefinition {
   id: string;

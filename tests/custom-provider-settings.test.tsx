@@ -77,7 +77,7 @@ describe('Custom provider CRUD in Settings', () => {
     const radiogroup = await openApiSection();
 
     expect(within(radiogroup).queryByRole('radio', { name: /My Custom Provider/i })).toBeNull();
-    expect(within(radiogroup).getAllByRole('radio')).toHaveLength(3);
+    expect(within(radiogroup).getAllByRole('radio')).toHaveLength(4);
 
     const savedEntry = await screen.findByTestId(`edit-custom-${customProvider.id}`);
     const savedCard = savedEntry.closest('[data-custom-provider-card]');
@@ -272,13 +272,14 @@ describe('Custom provider CRUD in Settings', () => {
     expect(baseUrlInput).toHaveValue('https://test.example.com/v1');
   });
 
-  it('keyboard radio navigation cycles only across the three built-in providers', async () => {
+  it('keyboard radio navigation cycles only across the four built-in providers', async () => {
     renderSettingsWithCustom();
     await openApiSection();
 
     const openRouter = screen.getByRole('radio', { name: /OpenRouter/i });
     const apx24 = screen.getByRole('radio', { name: /APX24/i });
     const hormouz = screen.getByRole('radio', { name: /Hormouz/i });
+    const bananaai = screen.getByRole('radio', { name: /BananaAI/i });
 
     openRouter.focus();
     fireEvent.keyDown(openRouter, { key: 'ArrowRight' });
@@ -290,6 +291,10 @@ describe('Custom provider CRUD in Settings', () => {
     expect(hormouz).toHaveAttribute('aria-checked', 'true');
 
     fireEvent.keyDown(hormouz, { key: 'ArrowRight' });
+    expect(bananaai).toHaveFocus();
+    expect(bananaai).toHaveAttribute('aria-checked', 'true');
+
+    fireEvent.keyDown(bananaai, { key: 'ArrowRight' });
     expect(openRouter).toHaveFocus();
     expect(openRouter).toHaveAttribute('aria-checked', 'true');
   });

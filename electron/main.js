@@ -42,7 +42,7 @@ function waitForServer(url, timeoutMs = 60000) {
 
 function startServer() {
   if (isDev) return; // dev server is started externally (npm run electron:dev)
-  const serverPath = path.join(__dirname, '..', 'server.js');
+  const serverPath = path.join(__dirname, '..', '.next', 'standalone', 'server.js');
   serverProcess = spawn(process.execPath, [serverPath], {
     env: {
       ...process.env,

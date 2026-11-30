@@ -4,6 +4,7 @@ import {
   videoGenerationSchema,
   enhancePromptSchema,
   settingsPatchSchema,
+  apiKeySetSchema,
 } from '@/lib/validation/schemas';
 
 describe('imageGenerationSchema', () => {
@@ -129,5 +130,37 @@ describe('settingsPatchSchema', () => {
   it('rejects invalid theme', () => {
     const result = settingsPatchSchema.safeParse({ theme: 'blue' });
     expect(result.success).toBe(false);
+  });
+});
+
+describe('provider-aware settings and keys', () => {
+  it('accepts an active provider and per-provider preferences', () => {
+    const result = settingsPatchSchema.safeParse({
+      activeProviderId: 'openrouter',
+      providerPreferences: {
+        openrouter: { defaultImageModel: 'vendor/image', assistantModel: 'vendor/assistant' },
+      },
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('rejects malformed provider IDs', () => {
+    expect(settingsPatchSchema.safeParse({ activeProviderId: '../openrouter' }).success).toBe(
+      false,
+    );
+    expect(
+      apiKeySetSchema.safeParse({ providerId: 'OpenRouter', apiKey: 'sk-or-valid-key' }).success,
+    ).toBe(false);
+    expect(
+      settingsPatchSchema.safeParse({
+        providerPreferences: { OpenRouter: { assistantModel: 'vendor/assistant' } },
+      }).success,
+    ).toBe(false);
+  });
+
+  it('accepts a provider-scoped API key', () => {
+    expect(
+      apiKeySetSchema.safeParse({ providerId: 'openrouter', apiKey: 'sk-or-valid-key' }).success,
+    ).toBe(true);
   });
 });

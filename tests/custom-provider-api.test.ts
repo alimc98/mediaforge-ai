@@ -124,6 +124,7 @@ describe('custom provider CRUD API', () => {
       'openrouter',
       'apx24',
       'hormouz',
+      'bananaai',
       providerId,
     ]);
     expect(listBody.providers.filter((provider: { active: boolean }) => provider.active)).toEqual([
@@ -185,7 +186,7 @@ describe('custom provider CRUD API', () => {
     expect(customProviderRepo.list()).toEqual([]);
   });
 
-  it.each(['openrouter', 'apx24', 'hormouz'])(
+  it.each(['openrouter', 'apx24', 'hormouz', 'bananaai'])(
     'PATCH and DELETE reject built-in %s without changing persisted state',
     async (providerId) => {
       settingsRepo.update({ activeProviderId: providerId });

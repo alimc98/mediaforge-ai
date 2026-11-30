@@ -15,7 +15,8 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 
 const fetchMock = vi.fn();
 
-vi.mock('@/lib/server/db', () => {
+vi.mock('@/lib/server/db', async () => {
+  const { DEFAULT_SETTINGS } = await import('@/lib/types');
   // Minimal in-memory repo layer mirroring the real factory API.
   const mk = () => {
     const rows = new Map<string, Record<string, unknown>>();
@@ -47,9 +48,19 @@ vi.mock('@/lib/server/db', () => {
     endpointsCacheRepo: cacheRepo(),
     modelsSyncRepo: mk(),
     videoModelsCacheRepo: cacheRepo(),
+    providerModelCacheRepo: { get: () => null, set: vi.fn(), clear: vi.fn() },
+    providerSyncRepo: { get: () => null, set: vi.fn() },
+    providerEndpointsCacheRepo: { get: () => null, set: vi.fn() },
+    usageRepo: { add: vi.fn() },
     promptHistoryRepo: { add: () => ({}) },
     settingsRepo: {
-      get: () => ({ assistantModel: 'x', pollingIntervalMs: 1000, staleJobMinutes: 60 }),
+      get: () => ({
+        ...DEFAULT_SETTINGS,
+        activeProviderId: 'openrouter',
+        providerPreferences: {},
+        assistantModel: 'x',
+        pollingIntervalMs: 1000,
+      }),
       update: () => ({}),
     },
   };
@@ -69,15 +80,22 @@ vi.mock('@/lib/server/db', () => {
   }
 });
 
-vi.mock('@/lib/server/storage', () => ({
+vi.mock('@/lib/server/media-storage', () => ({
   mediaStorage: {
-    saveVideo: vi.fn(async (buf: Buffer) => ({ filePath: `C:/fake/${Date.now()}.mp4`, size: buf.length })),
+    saveVideo: vi.fn(async (buf: Buffer) => ({
+      filePath: `C:/fake/${Date.now()}.mp4`,
+      size: buf.length,
+    })),
     saveImage: vi.fn(),
   },
 }));
 
 vi.mock('@/lib/server/credentials', () => ({
-  credentialStore: { getApiKey: () => 'sk-or-test', markValidated: () => ({}) },
+  credentialStore: {
+    getApiKey: (_providerId: string) => 'sk-or-test',
+    getState: (_providerId: string) => ({ status: 'configured' }),
+    markValidated: (_providerId: string) => ({}),
+  },
 }));
 
 import { pollVideoJob, createVideoJob } from '@/lib/server/service';
@@ -114,7 +132,10 @@ const COMPLETED_BODY = {
 };
 
 function jsonResponse(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
 }
 
 describe('video poll flow against the real OpenRouter contract', () => {
@@ -179,7 +200,9 @@ describe('video poll flow against the real OpenRouter contract', () => {
 
     const polled = await pollVideoJob(job.id);
     expect(polled.status).toBe('completed');
-    const dl = fetchMock.mock.calls.find((c) => String(c[0]).startsWith('https://storage.example.com/'));
+    const dl = fetchMock.mock.calls.find((c) =>
+      String(c[0]).startsWith('https://storage.example.com/'),
+    );
     expect(dl).toBeDefined();
   });
 
@@ -194,8 +217,12 @@ describe('video poll flow against the real OpenRouter contract', () => {
     const polled = await pollVideoJob(job.id);
     expect(polled.status).toBe('completed');
     // No bare attempt against the storage host
-    expect(fetchMock.mock.calls.every((c) => !String(c[0]).startsWith('https://storage.example.com/'))).toBe(true);
-    const contentCall = fetchMock.mock.calls.find((c) => String(c[0]).includes('/videos/job-abc123/content'));
+    expect(
+      fetchMock.mock.calls.every((c) => !String(c[0]).startsWith('https://storage.example.com/')),
+    ).toBe(true);
+    const contentCall = fetchMock.mock.calls.find((c) =>
+      String(c[0]).includes('/videos/job-abc123/content'),
+    );
     expect(contentCall).toBeDefined();
   });
 
@@ -205,13 +232,18 @@ describe('video poll flow against the real OpenRouter contract', () => {
     fetchMock.mockClear();
     fetchMock
       .mockResolvedValueOnce(
-        jsonResponse({ id: 'job-abc123', polling_url: '/p', status: 'completed', usage: { cost: 0.5 } }, 200),
+        jsonResponse(
+          { id: 'job-abc123', polling_url: '/p', status: 'completed', usage: { cost: 0.5 } },
+          200,
+        ),
       )
       .mockResolvedValueOnce(new Response(new Uint8Array([9, 9, 9]), { status: 200 })); // content stream
 
     const polled = await pollVideoJob(job.id);
     expect(polled.status).toBe('completed');
-    const contentCall = fetchMock.mock.calls.find((c) => String(c[0]).includes('/videos/job-abc123/content'));
+    const contentCall = fetchMock.mock.calls.find((c) =>
+      String(c[0]).includes('/videos/job-abc123/content'),
+    );
     expect(contentCall).toBeDefined();
     expect(String(contentCall![0])).toContain('index=0');
   });
@@ -221,7 +253,10 @@ describe('video poll flow against the real OpenRouter contract', () => {
 
     fetchMock.mockClear();
     fetchMock.mockResolvedValue(
-      jsonResponse({ id: 'job-abc123', polling_url: '/p', status: 'failed', error: 'provider exploded' }, 200),
+      jsonResponse(
+        { id: 'job-abc123', polling_url: '/p', status: 'failed', error: 'provider exploded' },
+        200,
+      ),
     );
 
     const polled = await pollVideoJob(job.id);

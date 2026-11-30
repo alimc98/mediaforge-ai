@@ -3,9 +3,12 @@
  * Shared between client and server. No runtime dependencies.
  */
 
+import type { ProviderSnapshot } from '@/lib/providers/types';
+
 // ── Generation ──────────────────────────────────────────────────────────────
 
-export type GenerationType = 'text-to-image' | 'image-to-image' | 'text-to-video' | 'image-to-video';
+export type GenerationType =
+  'text-to-image' | 'image-to-image' | 'text-to-video' | 'image-to-video';
 
 export type MediaKind = 'image' | 'video';
 
@@ -48,6 +51,12 @@ export interface OpenRouterModel {
     is_moderated?: boolean;
   };
   supported_parameters?: string[];
+  apx?: {
+    endpoints?: string[];
+    video_seconds_allowed?: number[] | null;
+    video_seconds_default?: number | null;
+    video_image_input?: 'input_reference' | false | null;
+  };
 }
 
 /** Raw video model record from OpenRouter /api/v1/videos/models */
@@ -150,6 +159,7 @@ export interface ModelCapabilities {
   /** Explicit pixel dimensions from the provider (mostly video models) */
   supportedSizes: string[];
   supportedDurations: number[];
+  defaultDuration?: number;
   supportedQualities: Quality[];
   supportedParameters: string[];
   /**
@@ -235,8 +245,12 @@ export interface VideoGenerationRequest {
 
 export interface GenerationJob {
   id: string;
-  /** OpenRouter job id, when the provider returned one */
+  /** Provider job id, when the provider returned one */
   providerJobId?: string;
+  /** Provider selected for this job; absent on legacy OpenRouter jobs. */
+  providerId?: string;
+  /** Provider configuration pinned when the job was created. */
+  providerSnapshot?: ProviderSnapshot;
   type: GenerationType;
   mediaKind: MediaKind;
   model: string;
@@ -369,7 +383,16 @@ export interface Collection {
 export type ThemePreference = 'system' | 'light' | 'dark';
 export type Language = 'en' | 'fa';
 
+export interface ProviderPreferences {
+  defaultImageModel?: string;
+  defaultVideoModel?: string;
+  assistantModel?: string;
+}
+
 export interface AppSettings {
+  /** Exactly one provider is selected for new requests. */
+  activeProviderId: string;
+  providerPreferences: Record<string, ProviderPreferences>;
   theme: ThemePreference;
   language: Language;
   defaultGenerationType: GenerationType;
@@ -389,6 +412,10 @@ export interface AppSettings {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
+  activeProviderId: 'openrouter',
+  providerPreferences: {
+    openrouter: { assistantModel: 'z-ai/glm-5.3-flash' },
+  },
   theme: 'system',
   language: 'en',
   defaultGenerationType: 'text-to-image',

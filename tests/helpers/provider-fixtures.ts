@@ -32,6 +32,16 @@ export const providerDefinitions: ProviderDefinition[] = [
     videoContract: 'hormouz',
     configVersion: 1,
   },
+  {
+    id: 'bananaai',
+    name: 'BananaAI',
+    kind: 'bananaai',
+    baseUrl: 'https://api.bananaai.ir/api/v1',
+    builtIn: true,
+    logo: '/providers/bananaai.svg',
+    videoContract: 'bananaai',
+    configVersion: 1,
+  },
 ];
 
 export const customProviderDefinition: ProviderDefinition = {

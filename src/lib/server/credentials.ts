@@ -40,6 +40,7 @@ function envKeyFor(providerId: string): string | undefined {
   if (providerId === 'openrouter') return process.env.OPENROUTER_API_KEY?.trim() || undefined;
   if (providerId === 'apx24') return process.env.APX24_API_KEY?.trim() || undefined;
   if (providerId === 'hormouz') return process.env.HORMOUZ_API_KEY?.trim() || undefined;
+  if (providerId === 'bananaai') return process.env.BANANAAI_API_KEY?.trim() || undefined;
   return undefined;
 }
 
@@ -209,7 +210,7 @@ function decrypt(payload: EncryptedPayload): string | null {
 
 /** Masked hint like "sk-or-…x4f2a" — safe to display. */
 export function maskKey(key: string): string {
-  if (key.length <= 8) return '••••••••';
+  if (key.length < 20) return '••••••••';
   return `${key.slice(0, 6)}…${key.slice(-4)}`;
 }
 
