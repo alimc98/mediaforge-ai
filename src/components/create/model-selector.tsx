@@ -4,11 +4,12 @@
  * Searchable model selector driven by live capability metadata.
  */
 import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Search, Star, Check, ChevronDown, Boxes } from 'lucide-react';
 import { cn, formatCost, truncate } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
 import { api } from '@/lib/client/api';
+import { getProviderModels } from '@/lib/client/provider-models';
 import { useUiStore } from '@/stores/ui-store';
 import { estimateImageCost, videoPerSecondFrom } from '@/lib/pricing';
 import { Dialog } from '@/components/ui/dialog';
@@ -16,26 +17,37 @@ import { Badge, Button, Input } from '@/components/ui/primitives';
 import type { ModelCapabilities } from '@/lib/types';
 
 export function ModelSelector({
+  providerId,
   value,
   onChange,
   filterType,
 }: {
+  providerId: string;
   value: string | undefined;
   onChange: (model: ModelCapabilities) => void;
   /** restrict to models supporting this generation type */
   filterType?: string;
 }) {
   const { t } = useI18n();
+  const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const favoriteModelIds = useUiStore((s) => s.favoriteModelIds);
   const toggleFavoriteModel = useUiStore((s) => s.toggleFavoriteModel);
 
   const { data, isLoading } = useQuery({
-    queryKey: ['models'],
-    queryFn: () => api.getModels(),
+    queryKey: ['models', providerId],
+    queryFn: () => getProviderModels(queryClient, providerId, t.errors.title),
+    enabled: Boolean(providerId),
     staleTime: 5 * 60_000,
   });
+
+  const { data: providersData } = useQuery({
+    queryKey: ['providers'],
+    queryFn: () => api.getProviders(),
+  });
+  const ownerName =
+    providersData?.providers.find((provider) => provider.id === providerId)?.name ?? providerId;
 
   const selected = data?.capabilities.find((m) => m.id === value);
 
@@ -47,7 +59,10 @@ export function ModelSelector({
     const q = search.toLowerCase().trim();
     if (q) {
       list = list.filter(
-        (m) => m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q) || m.provider.toLowerCase().includes(q),
+        (m) =>
+          m.name.toLowerCase().includes(q) ||
+          m.id.toLowerCase().includes(q) ||
+          m.provider.toLowerCase().includes(q),
       );
     }
     // favorites first, then by name
@@ -73,7 +88,12 @@ export function ModelSelector({
         <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />
       </Button>
 
-      <Dialog open={open} onClose={() => setOpen(false)} title={t.create.selectModel} className="max-w-xl">
+      <Dialog
+        open={open}
+        onClose={() => setOpen(false)}
+        title={t.create.selectModel}
+        className="max-w-xl"
+      >
         <div className="relative mb-3">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
@@ -120,13 +140,20 @@ export function ModelSelector({
                     {m.id === value && <Check className="h-3.5 w-3.5 shrink-0 text-primary" />}
                   </div>
                   <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                    {m.provider} · {m.modality ?? '—'}
+                    {t.models.belongsTo.replace('{provider}', ownerName)} · {m.provider} ·{' '}
+                    {m.modality ?? '—'}
                   </p>
                   <div className="mt-1.5 flex flex-wrap gap-1">
-                    {m.supportsImageGeneration && <Badge variant="default">{t.common.images}</Badge>}
-                    {m.supportsVideoGeneration && <Badge variant="default">{t.common.videos}</Badge>}
+                    {m.supportsImageGeneration && (
+                      <Badge variant="default">{t.common.images}</Badge>
+                    )}
+                    {m.supportsVideoGeneration && (
+                      <Badge variant="default">{t.common.videos}</Badge>
+                    )}
                     {m.supportsImageInput && <Badge variant="outline">{t.models.imageInput}</Badge>}
-                    {m.supportsNegativePrompt && <Badge variant="outline">{t.models.negativePrompt}</Badge>}
+                    {m.supportsNegativePrompt && (
+                      <Badge variant="outline">{t.models.negativePrompt}</Badge>
+                    )}
                     {m.supportsSeed && <Badge variant="outline">{t.models.seed}</Badge>}
                     {(() => {
                       if (m.isVideoModel) {
@@ -159,7 +186,10 @@ export function ModelSelector({
                   className="rounded p-1 text-muted-foreground hover:text-primary"
                 >
                   <Star
-                    className={cn('h-4 w-4', favoriteModelIds.includes(m.id) && 'fill-amber-400 text-amber-400')}
+                    className={cn(
+                      'h-4 w-4',
+                      favoriteModelIds.includes(m.id) && 'fill-amber-400 text-amber-400',
+                    )}
                   />
                 </button>
               </li>
@@ -183,9 +213,12 @@ export function ModelCapabilitySummary({ caps }: { caps: ModelCapabilities | und
   if (caps.supportedGenerationTypes.includes('image-to-image')) chips.push('Image → Image');
   if (caps.supportedGenerationTypes.includes('text-to-video')) chips.push('Text → Video');
   if (caps.supportedGenerationTypes.includes('image-to-video')) chips.push('Image → Video');
-  if (caps.supportedResolutions.length > 0) chips.push(`${t.common.resolution}: ${caps.supportedResolutions.join(', ')}`);
-  if (caps.supportedSizes.length > 0) chips.push(`${t.common.size}: ${caps.supportedSizes.slice(0, 4).join(', ')}`);
-  if (caps.supportedAspectRatios.length > 0) chips.push(`${t.common.aspectRatio}: ${caps.supportedAspectRatios.join(', ')}`);
+  if (caps.supportedResolutions.length > 0)
+    chips.push(`${t.common.resolution}: ${caps.supportedResolutions.join(', ')}`);
+  if (caps.supportedSizes.length > 0)
+    chips.push(`${t.common.size}: ${caps.supportedSizes.slice(0, 4).join(', ')}`);
+  if (caps.supportedAspectRatios.length > 0)
+    chips.push(`${t.common.aspectRatio}: ${caps.supportedAspectRatios.join(', ')}`);
   if (caps.supportedDurations.length > 0)
     chips.push(`${t.common.duration}: ${caps.supportedDurations.map((d) => `${d}s`).join(', ')}`);
   if (caps.maxReferenceImages !== undefined && caps.maxReferenceImages > 0)

@@ -5,11 +5,12 @@
  */
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Search, Star, Boxes, RefreshCw } from 'lucide-react';
 import { cn, formatCost } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
-import { api } from '@/lib/client/api';
+import { api, ClientApiError } from '@/lib/client/api';
+import { getProviderModels, reconcileProviderChanged } from '@/lib/client/provider-models';
 import { useUiStore } from '@/stores/ui-store';
 import { toast } from '@/stores/toast-store';
 import { estimateImageCost, videoPerSecondFrom } from '@/lib/pricing';
@@ -22,16 +23,44 @@ type Filter = 'all' | 'image' | 'video';
 export default function ModelsPage() {
   const { t } = useI18n();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const [detail, setDetail] = useState<ModelCapabilities | null>(null);
   const favoriteModelIds = useUiStore((s) => s.favoriteModelIds);
   const toggleFavoriteModel = useUiStore((s) => s.toggleFavoriteModel);
 
-  const { data, isLoading, refetch, isRefetching } = useQuery({
-    queryKey: ['models'],
-    queryFn: () => api.getModels(),
+  const { data: settingsData } = useQuery({
+    queryKey: ['settings'],
+    queryFn: () => api.getSettings(),
+  });
+  const activeProviderId = settingsData?.settings.activeProviderId;
+  const { data: providersData } = useQuery({
+    queryKey: ['providers'],
+    queryFn: () => api.getProviders(),
+  });
+  const activeProviderName =
+    providersData?.providers.find((provider) => provider.id === activeProviderId)?.name ??
+    activeProviderId;
+  const { data, isLoading } = useQuery({
+    queryKey: ['models', activeProviderId],
+    queryFn: () => getProviderModels(queryClient, activeProviderId!, t.errors.title),
+    enabled: Boolean(activeProviderId),
     staleTime: 5 * 60_000,
+  });
+  const refreshMutation = useMutation({
+    mutationFn: (providerId: string) => api.getModels(true, providerId),
+    onSuccess: (catalog) => {
+      queryClient.setQueryData(['models', catalog.providerId], catalog);
+    },
+    onError: (error) => {
+      if (!reconcileProviderChanged(queryClient, error, t.errors.title)) {
+        toast.error(
+          t.errors.title,
+          error instanceof ClientApiError ? error.userMessage : undefined,
+        );
+      }
+    },
   });
 
   const models = useMemo(() => {
@@ -41,7 +70,10 @@ export default function ModelsPage() {
     const q = search.toLowerCase().trim();
     if (q) {
       list = list.filter(
-        (m) => m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q) || m.provider.toLowerCase().includes(q),
+        (m) =>
+          m.name.toLowerCase().includes(q) ||
+          m.id.toLowerCase().includes(q) ||
+          m.provider.toLowerCase().includes(q),
       );
     }
     return [...list].sort((a, b) => {
@@ -57,14 +89,20 @@ export default function ModelsPage() {
         <div>
           <h1 className="text-lg font-semibold">{t.models.title}</h1>
           <p className="text-sm text-muted-foreground">{t.models.subtitle}</p>
+          {activeProviderName && (
+            <p className="mt-1 text-xs text-muted-foreground">
+              {t.models.providerLabel}:{' '}
+              <span className="font-medium text-foreground">{activeProviderName}</span>
+            </p>
+          )}
         </div>
         <Button
           size="sm"
           variant="outline"
-          loading={isRefetching}
+          loading={refreshMutation.isPending}
+          disabled={!activeProviderId}
           onClick={() => {
-            void refetch();
-            void api.getModels(true).then(() => void refetch());
+            if (activeProviderId) refreshMutation.mutate(activeProviderId);
           }}
         >
           <RefreshCw className="h-3.5 w-3.5" />
@@ -96,7 +134,9 @@ export default function ModelsPage() {
               onClick={() => setFilter(f.id)}
               className={cn(
                 'rounded-md border px-3 py-1.5 text-xs transition-colors',
-                filter === f.id ? 'border-primary/60 bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-accent/40',
+                filter === f.id
+                  ? 'border-primary/60 bg-accent text-accent-foreground'
+                  : 'text-muted-foreground hover:bg-accent/40',
               )}
             >
               {f.label}
@@ -112,7 +152,11 @@ export default function ModelsPage() {
           ))}
         </div>
       ) : models.length === 0 ? (
-        <EmptyState icon={<Boxes className="h-8 w-8" />} title={t.models.noModels} hint={t.models.noModelsHint} />
+        <EmptyState
+          icon={<Boxes className="h-8 w-8" />}
+          title={t.models.noModels}
+          hint={t.models.noModelsHint}
+        />
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {models.map((m) => (
@@ -120,14 +164,22 @@ export default function ModelsPage() {
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium">{m.name}</p>
-                  <p className="truncate text-xs text-muted-foreground">{m.provider}</p>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {t.models.belongsTo.replace('{provider}', activeProviderName ?? '')} ·{' '}
+                    {m.provider}
+                  </p>
                 </div>
                 <button
                   onClick={() => toggleFavoriteModel(m.id)}
                   aria-label={t.models.favoriteModel}
                   className="rounded p-1 text-muted-foreground hover:text-primary"
                 >
-                  <Star className={cn('h-4 w-4', favoriteModelIds.includes(m.id) && 'fill-amber-400 text-amber-400')} />
+                  <Star
+                    className={cn(
+                      'h-4 w-4',
+                      favoriteModelIds.includes(m.id) && 'fill-amber-400 text-amber-400',
+                    )}
+                  />
                 </button>
               </div>
               <div className="mt-2 flex flex-wrap gap-1">
@@ -177,21 +229,38 @@ export default function ModelsPage() {
         </div>
       )}
 
-      <Dialog open={!!detail} onClose={() => setDetail(null)} title={detail?.name} className="max-w-lg">
+      <Dialog
+        open={!!detail}
+        onClose={() => setDetail(null)}
+        title={detail?.name}
+        className="max-w-lg"
+      >
         {detail && (
           <div className="space-y-4 text-sm">
             <p className="text-xs text-muted-foreground">{detail.id}</p>
-            {detail.description && <p className="line-clamp-4 text-xs text-muted-foreground">{detail.description}</p>}
+            {detail.description && (
+              <p className="line-clamp-4 text-xs text-muted-foreground">{detail.description}</p>
+            )}
             <div>
               <h4 className="mb-1.5 text-xs font-semibold">{t.models.capabilities}</h4>
               <div className="flex flex-wrap gap-1">
-                {detail.supportsImageGeneration && <Badge variant="default">{t.common.images}</Badge>}
-                {detail.supportsVideoGeneration && <Badge variant="default">{t.common.videos}</Badge>}
-                {detail.supportsImageInput && <Badge variant="outline">{t.models.imageInput}</Badge>}
+                {detail.supportsImageGeneration && (
+                  <Badge variant="default">{t.common.images}</Badge>
+                )}
+                {detail.supportsVideoGeneration && (
+                  <Badge variant="default">{t.common.videos}</Badge>
+                )}
+                {detail.supportsImageInput && (
+                  <Badge variant="outline">{t.models.imageInput}</Badge>
+                )}
                 {detail.supportsAudio && <Badge variant="outline">{t.models.audioOutput}</Badge>}
-                {detail.supportsNegativePrompt && <Badge variant="outline">{t.models.negativePrompt}</Badge>}
+                {detail.supportsNegativePrompt && (
+                  <Badge variant="outline">{t.models.negativePrompt}</Badge>
+                )}
                 {detail.supportsSeed && <Badge variant="outline">{t.models.seed}</Badge>}
-                {detail.supportsMultipleOutputs && <Badge variant="outline">{t.models.multipleOutputs}</Badge>}
+                {detail.supportsMultipleOutputs && (
+                  <Badge variant="outline">{t.models.multipleOutputs}</Badge>
+                )}
               </div>
             </div>
             {detail.supportedAspectRatios.length > 0 && (
