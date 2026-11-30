@@ -83,7 +83,8 @@ describe('BananaAiAdapter catalog', () => {
       supportsImageGeneration: true,
       supportsVideoGeneration: false,
       isDedicatedImageModel: true,
-      supportsReferenceImages: false,
+      supportsReferenceImages: true,
+      supportedGenerationTypes: ['text-to-image', 'image-to-image'],
       supportedResolutions: ['1K', '2K', '4K'],
     });
   });
@@ -96,6 +97,7 @@ describe('BananaAiAdapter catalog', () => {
       supportsVideoGeneration: true,
       supportsImageInput: false,
       supportsFirstFrame: false,
+      supportedGenerationTypes: ['text-to-video'],
       supportedDurations: expect.arrayContaining([2, 30]),
     });
     expect(wan!.supportedDurations).toHaveLength(29);
@@ -136,6 +138,42 @@ describe('BananaAiAdapter image generation', () => {
     expect(result.provider).toBe('bananaai');
   });
 
+  it('routes requests with reference URLs to /images/edits with image_urls', async () => {
+    fetchMock
+      .mockResolvedValueOnce(json({ id: 'task_edit', status: 'pending' }))
+      .mockResolvedValueOnce(
+        json({
+          id: 'task_edit',
+          status: 'completed',
+          images: ['https://api.bananaai.ir/out/e.png'],
+        }),
+      )
+      .mockResolvedValueOnce(binary(PNG));
+
+    const pending = adapter().generateImage(
+      'nano-banana-2',
+      {
+        model: 'nano-banana-2',
+        prompt: 'watercolor',
+        aspect_ratio: '1:1',
+        resolution: '2K',
+        image_urls: ['https://storage.example.com/references/run/a.png'],
+      },
+      'images',
+    );
+    await vi.runAllTimersAsync();
+    await pending;
+
+    expect(String(fetchMock.mock.calls[0]![0])).toBe('https://api.bananaai.ir/api/v1/images/edits');
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({
+      model: 'nano-banana-2',
+      prompt: 'watercolor',
+      image_urls: ['https://storage.example.com/references/run/a.png'],
+      image_size: '1:1',
+      resolution: '2K',
+    });
+  });
+
   it('rejects chat-mode requests and unknown image models before any network call', async () => {
     await expect(adapter().generateImage('nano-banana-2', {}, 'chat')).rejects.toBeInstanceOf(
       AppError,
@@ -171,6 +209,27 @@ describe('BananaAiAdapter image generation', () => {
 });
 
 describe('BananaAiAdapter video generation', () => {
+  it('routes image-to-video requests to /videos/image-to-video with image_urls', async () => {
+    fetchMock.mockResolvedValueOnce(json({ id: 'vid_i2v', status: 'pending' }));
+
+    await adapter().createVideoJob({
+      model: 'grok-imagine-video',
+      prompt: 'orbit the product',
+      duration: 8,
+      resolution: '720p',
+      aspectRatio: 'auto',
+      firstFrame: { url: 'https://storage.example.com/references/run/f.png' },
+    } as never);
+
+    expect(String(fetchMock.mock.calls[0]![0])).toBe(
+      'https://api.bananaai.ir/api/v1/videos/image-to-video',
+    );
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toMatchObject({
+      model: 'grok-imagine-video',
+      image_urls: ['https://storage.example.com/references/run/f.png'],
+    });
+  });
+
   it('creates a video task and maps a pending task to queued', async () => {
     fetchMock.mockResolvedValueOnce(json({ id: 'vid_1', status: 'pending' }));
 

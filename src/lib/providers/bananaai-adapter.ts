@@ -45,9 +45,9 @@ function capabilitiesFor(spec: BananaAiModelSpec): ModelCapabilities {
     supportsImageGeneration: !isVideo,
     supportsVideoGeneration: isVideo,
     supportsTextInput: true,
-    supportsImageInput: false,
-    supportsReferenceImages: false,
-    supportsFirstFrame: false,
+    supportsImageInput: !isVideo || acceptsVideoImageInput(spec.id),
+    supportsReferenceImages: !isVideo || acceptsVideoImageInput(spec.id),
+    supportsFirstFrame: isVideo && acceptsVideoImageInput(spec.id),
     supportsLastFrame: false,
     supportsAudio: isVideo && spec.id === 'seedance-2',
     supportsNegativePrompt: false,
@@ -65,8 +65,18 @@ function capabilitiesFor(spec: BananaAiModelSpec): ModelCapabilities {
     isDedicatedImageModel: !isVideo,
     isVariant: false,
     parameters: spec.parameters ?? [],
-    supportedGenerationTypes: [isVideo ? 'text-to-video' : 'text-to-image'],
+    supportedGenerationTypes: isVideo
+      ? acceptsVideoImageInput(spec.id)
+        ? ['text-to-video', 'image-to-video']
+        : ['text-to-video']
+      : ['text-to-image', 'image-to-image'],
   };
+}
+
+const VIDEO_MODELS_WITHOUT_IMAGE_INPUT = new Set(['wan-3', 'wan-3-prime']);
+
+function acceptsVideoImageInput(modelId: string): boolean {
+  return !VIDEO_MODELS_WITHOUT_IMAGE_INPUT.has(modelId);
 }
 
 function isBananaAiUrl(url: string): boolean {
@@ -143,8 +153,11 @@ export class BananaAiAdapter implements ProviderClient {
     if (typeof body.aspect_ratio === 'string') payload.image_size = body.aspect_ratio;
     if (typeof body.resolution === 'string') payload.resolution = body.resolution;
     if (typeof body.n === 'number' && body.n > 1) payload.num_images = body.n;
+    const referenceUrls = Array.isArray(body.image_urls) ? body.image_urls : [];
+    if (referenceUrls.length > 0) payload.image_urls = referenceUrls;
+    const endpoint = referenceUrls.length > 0 ? '/images/edits' : '/images/generations';
 
-    const created = await this.request<BananaAiTask>('/images/generations', {
+    const created = await this.request<BananaAiTask>(endpoint, {
       method: 'POST',
       body: JSON.stringify(payload),
       timeoutMs: 60_000,
@@ -181,7 +194,14 @@ export class BananaAiAdapter implements ProviderClient {
     if (request.aspectRatio) payload.aspect_ratio = request.aspectRatio;
     if (request.audio === true && spec.id === 'seedance-2') payload.generate_audio = true;
 
-    const created = await this.request<BananaAiTask>('/videos/generations', {
+    const imageUrls = [
+      request.firstFrame?.url,
+      ...(request.referenceImages ?? []).map((r) => r.url),
+    ].filter((url): url is string => typeof url === 'string' && url.length > 0);
+    if (imageUrls.length > 0) payload.image_urls = imageUrls;
+    const endpoint = imageUrls.length > 0 ? '/videos/image-to-video' : '/videos/generations';
+
+    const created = await this.request<BananaAiTask>(endpoint, {
       method: 'POST',
       body: JSON.stringify(payload),
       timeoutMs: 60_000,

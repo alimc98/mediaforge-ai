@@ -2,15 +2,18 @@
 
 ## Threat model
 
-MediaForge is a local-first creative tool. The primary secrets are the user's OpenRouter API key and their generated media. Threats considered: key leakage to the browser/logs/analytics, path traversal, malicious uploads, XSS via generated content, dependency-level key exposure.
+MediaForge is a local-first creative tool. The primary secrets are the user's provider API keys (OpenRouter, APX24, Hormouz, BananaAI, and custom providers), their Arvan object-storage credentials, and their generated media. Threats considered: key leakage to the browser/logs/analytics, path traversal, malicious uploads, XSS via generated content, dependency-level key exposure.
 
 ## API key handling
 
-- The key lives **only** in the server process:
-  - `OPENROUTER_API_KEY` env var (deployment), or
+- Provider keys live **only** in the server process:
+  - provider env vars (`OPENROUTER_API_KEY`, `APX24_API_KEY`, `HORMOUZ_API_KEY`, `BANANAAI_API_KEY`), each scoped to its own provider, or
   - AES-256-GCM encrypted file at `<data dir>/credentials.enc.json` (set via Settings UI)
+- Arvan object-storage keys (`ARVAN_S3_ACCESS_KEY`, `ARVAN_S3_SECRET_KEY`) are read only on the server, must live in `.env.local` (git-ignored), and are never returned to the browser or logged.
 - `GET /api/apikey` returns **status + masked hint only** (`sk-or-…abcd`). No endpoint ever returns the plaintext key.
-- The browser never contacts OpenRouter directly — all calls flow through `/api/*` routes.
+- The browser never contacts a provider directly — all calls flow through `/api/*` routes.
+- Reference images sent to BananaAI or video providers are uploaded to Arvan and reachable only through short-lived (10-minute) presigned URLs; they are deleted after generation.
+- Exactly one provider is active for new requests; credentials, catalogs, caches, and preferences are provider-scoped. In-flight video jobs retain their original provider snapshot.
 - The structured logger redacts any field matching key/token/secret/authorization patterns and any string that looks like an API key.
 - Keys are never sent to analytics (no analytics integration exists).
 - `.env`, `.env.local`, and `.data/` are gitignored.

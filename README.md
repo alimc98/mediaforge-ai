@@ -4,7 +4,7 @@
 
 <h1>MediaForge AI</h1>
 
-<p>A professional AI media studio for <strong>image and video generation</strong>, powered by <a href="https://openrouter.ai">OpenRouter</a>.<br />
+<p>A professional AI media studio for <strong>image and video generation</strong>, with built-in <a href="https://openrouter.ai">OpenRouter</a>, <a href="https://apx24.ir/">APX24</a>, Hormouz, and <a href="https://bananaai.ir/">BananaAI</a> providers, plus custom OpenAI-compatible providers.<br />
 Runs as a <strong>web app</strong> and as a <strong>Windows desktop app</strong> (Electron) from the same codebase.</p>
 
 <p>
@@ -19,16 +19,17 @@ Runs as a <strong>web app</strong> and as a <strong>Windows desktop app</strong>
 
 ## Highlights
 
-- 🖼️ **Image generation** — text-to-image and image-to-image via OpenRouter's image-generation API (every image-capable model in the catalog is detected automatically)
-- 🎬 **Video generation** — models discovered from OpenRouter's dedicated video catalog (`/api/v1/videos/models`) with **real structured capabilities**: supported resolutions, aspect ratios, sizes, durations, frame images, audio, seed
+- **Single-active provider** — choose OpenRouter, APX24, Hormouz, BananaAI, or a custom provider in **Settings → API**; keys, catalogs, caches, and model preferences stay isolated
+- 🖼️ **Image generation** — text-to-image and image-to-image on supported providers/models, with capabilities detected automatically
+- 🎬 **Video generation** — provider-specific async video contracts with structured resolutions, aspect ratios, sizes, durations, frame inputs, audio, and seed support
 - 🧠 **Capability engine** — the UI adapts automatically to each model's real capabilities. Unsupported controls are hidden, never sent.
 - 💰 **Cost estimation** — live estimated price per generation (video: provider SKU × duration × resolution; image: per-output-token × resolution-derived tokens), clearly labeled ≈
-- ✨ **Prompt intelligence** — GLM-5.3-Flash powered prompt enhance/improve/rewrite/translate with review-before-apply
+- ✨ **Prompt intelligence** — provider-selected assistant model for enhance/improve/rewrite/translate with review-before-apply
 - 🗂️ **Gallery, history, favorites, prompt library, collections, usage tracking (estimates)**
 - ⌨️ **Command palette (Ctrl+K)**, keyboard shortcuts, dark/light theme, English + Persian (RTL, **Vazirmatn** typeface)
 - 🌐 **Configurable binding** — `HOST`/`PORT` env vars for dev and production
 - 🧹 **Self-healing queue** — jobs stuck in queued/processing longer than `JOB_STALE_MINUTES` are auto-expired
-- 🔒 **Security-first** — the OpenRouter API key never reaches the browser; it is stored AES-256-GCM encrypted server-side
+- 🔒 **Security-first** — provider API keys never reach the browser; they are stored AES-256-GCM encrypted server-side
 - 🧪 **Mock mode** (`MOCK_AI=true`) — full UI development without spending credits
 
 ---
@@ -53,7 +54,7 @@ Runs as a <strong>web app</strong> and as a <strong>Windows desktop app</strong>
 |---|---|
 | **Node.js ≥ 18.17** | 20 LTS recommended (verified on Node 20/24) |
 | **npm ≥ 9** | ships with Node |
-| **OpenRouter API key** | only for real generation — [get one here](https://openrouter.ai/keys). Mock mode needs no key. |
+| **Provider API key** | only for real generation — OpenRouter, APX24, Hormouz, or BananaAI. Mock mode needs no key. |
 | **Windows** | only for the desktop build (`electron:build`). Web and dev work on any OS. |
 | First-run extra | `npx playwright install chromium` before running the E2E suite |
 
@@ -69,7 +70,7 @@ npm install
 
 ### Configure the environment (optional)
 
-The app runs without any `.env` file — the key can be entered in **Settings → API**. To use a file:
+The app runs without any `.env` file — each provider key can be entered in **Settings → API**. To use a file:
 
 ```bash
 # Windows (PowerShell)
@@ -81,7 +82,8 @@ cp .env.example .env.local
 Then set what you need:
 
 ```env
-OPENROUTER_API_KEY=    # or leave empty and paste the key in the Settings UI
+OPENROUTER_API_KEY=    # or leave empty and paste the key in Settings → API
+APX24_API_KEY=         # APX24 uses its own independent key
 MOCK_AI=false
 HOST=0.0.0.0
 PORT=3000
@@ -95,7 +97,15 @@ Everything lives in `.env.example`; all variables are optional.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `OPENROUTER_API_KEY` | — | Server-side key. Optional; the Settings UI can store it encrypted instead. |
+| `OPENROUTER_API_KEY` | — | OpenRouter-only server-side key. Optional; Settings can store it encrypted instead. |
+| `APX24_API_KEY` | — | APX24-only server-side key. Base URL: `https://api.apx24.ir/v1`. |
+| `HORMOUZ_API_KEY` | — | Hormouz-only server-side key. Base URL: `https://api.hormouz.net/v1`. |
+| `BANANAAI_API_KEY` | — | BananaAI-only server-side key. Base URL: `https://api.bananaai.ir/api/v1`. |
+| `ARVAN_S3_ENDPOINT` | — | Arvan object storage endpoint for user reference images (BananaAI and video-from-image). Required before those generations run. |
+| `ARVAN_S3_REGION` | — | Arvan region, e.g. `ir-northwest1`. |
+| `ARVAN_S3_BUCKET` | — | Bucket that holds temporary reference images. |
+| `ARVAN_S3_ACCESS_KEY` / `ARVAN_S3_SECRET_KEY` | — | Arvan S3 credentials. Keep them in `.env.local` only; never commit them. |
+| `MEDIAFORGE_ALLOW_LOCAL_PROVIDERS` | `0` | Development only: allows loopback custom providers. Leave unset in normal use. |
 | `MOCK_AI` | `false` | `true` or `1` → all AI calls return mock responses (no network, no credits) |
 | `MEDIA_STORAGE_PATH` | `./media` (web) / `<userData>/media` (desktop) | Where generated media is written |
 | `DATA_DIR` | `./.data` (web) / `<userData>/data` (desktop) | Where the local database lives |
@@ -111,7 +121,7 @@ Everything lives in `.env.example`; all variables are optional.
 
 | Command | What it does |
 |---|---|
-| `npm run dev` | Next.js dev server on `http://localhost:3000` (real OpenRouter calls) |
+| `npm run dev` | Next.js dev server on `http://localhost:3000` (real calls through the active provider) |
 | `npm run dev:mock` | Same server with **mock mode** — no key, no network, no credits |
 | `npm run build` | Production build (Next.js `standalone` output) |
 | `npm start` | Serves the production build using `HOST`/`PORT` |
@@ -226,12 +236,14 @@ All npm scripts:
 | E2E fails immediately | run `npx playwright install chromium` once |
 | Nothing generates in mock mode | expected — mock output is placeholder media, no real generation |
 
-## OpenRouter configuration
+## Provider configuration
 
-1. Get a key at <https://openrouter.ai/keys>
-2. Either set `OPENROUTER_API_KEY` in `.env.local`, **or** open the app → **Settings → API** → paste → **Save** (stored encrypted at rest)
-3. Click **Validate** to confirm connectivity
-4. Models are discovered live from OpenRouter; use **Models → Refresh catalog** to force a re-fetch
+1. Open **Settings → API** and select exactly one active provider: **OpenRouter**, **APX24**, Hormouz, **BananaAI**, or a custom provider.
+2. Get an [OpenRouter key](https://openrouter.ai/keys) or an APX24 key, then either set its provider-specific environment variable or paste it into **Settings → API → Save** (stored encrypted at rest).
+3. Click **Validate** to confirm connectivity.
+4. Models are discovered from the selected provider only; use **Models → Refresh catalog** to force a re-fetch. In-flight video jobs stay pinned to the provider/configuration that created them.
+
+APX24 uses `https://api.apx24.ir/v1`. Its current media scope is text-to-image plus documented image-to-video input; OpenRouter retains its existing image-edit support.
 
 ## Database & storage
 

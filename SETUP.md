@@ -26,25 +26,30 @@ npm run dev:mock
 
 Open <http://localhost:3000>. Everything works against realistic fake responses: model discovery, image generation, video jobs with progress, prompt enhancement.
 
-### B. Real generation — OpenRouter
+### B. Real generation — choose a provider
+
+Pick one provider in **Settings → API**: OpenRouter, APX24, Hormouz, BananaAI, or a custom OpenAI-compatible provider.
+
+**OpenRouter** (example):
 
 1. Create a key at <https://openrouter.ai/keys>
 2. Pick **one** of:
    - **Settings UI (recommended):** run `npm run dev`, go to **Settings → API**, paste the key, **Save**, then **Validate**. The key is stored AES-256-GCM encrypted on disk.
    - **Environment:** copy `.env.example` to `.env.local`, set `OPENROUTER_API_KEY=sk-or-...`
 
+**Reference images on BananaAI and video-from-image:** these providers need the image at a public URL, so MediaForge uploads it to Arvan object storage first. Set the five `ARVAN_S3_*` values in `.env.local` (see `.env.example`). If they are missing, generation is refused before any provider charge, with a clear message.
+
 ## 4. Optional configuration
 
 All via `.env.local`:
 
-| Variable | Default | Notes |
-|---|---|---|
-| `MEDIA_STORAGE_PATH` | `./media` | Where generated images/videos are written |
-| `DATA_DIR` | `./.data` | Database + encrypted credentials |
-| `CREDENTIAL_SECRET` | derived | Set on shared machines for stronger credential encryption |
-| `ASSISTANT_MODEL` | `z-ai/glm-5.3-flash` | Prompt-intelligence model (changeable in Settings UI too) |
-| `HOST` / `PORT` | `0.0.0.0` / `3000` | Server binding, dev + production |
-| `JOB_STALE_MINUTES` | `120` | Auto-expire stuck jobs after this many minutes |
+| Variable             | Default            | Notes                                                     |
+| -------------------- | ------------------ | --------------------------------------------------------- |
+| `MEDIA_STORAGE_PATH` | `./media`          | Where generated images/videos are written                 |
+| `DATA_DIR`           | `./.data`          | Database + encrypted credentials                          |
+| `CREDENTIAL_SECRET`  | derived            | Set on shared machines for stronger credential encryption |
+| `HOST` / `PORT`      | `0.0.0.0` / `3000` | Server binding, dev + production                          |
+| `JOB_STALE_MINUTES`  | `120`              | Auto-expire stuck jobs after this many minutes            |
 
 ## 5. Verify
 

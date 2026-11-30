@@ -22,6 +22,12 @@ import type {
 } from '@/lib/providers/types';
 import { buildDedicatedImageRequest, buildChatImageRequest } from '@/lib/server/request-builder';
 import { credentialStore } from '@/lib/server/credentials';
+import {
+  deleteReferenceObjects,
+  loadObjectStorageConfig,
+  s3DeleteOps,
+  uploadReferenceImage,
+} from '@/lib/server/object-storage';
 import { isMockMode } from '@/lib/server/paths';
 import { mediaStorage } from '@/lib/server/media-storage';
 import {
@@ -510,6 +516,20 @@ function imageRequestHash(providerId: string, model: string, input: ImageGenerat
     .slice(0, 32);
 }
 
+export async function uploadBananaAiReferences(
+  references: Array<{ url: string }>,
+  runId: string,
+  uploaded: string[],
+): Promise<string[]> {
+  const urls: string[] = [];
+  for (const ref of references) {
+    const stored = await uploadReferenceImage(ref.url, runId);
+    uploaded.push(stored.key);
+    urls.push(stored.url);
+  }
+  return urls;
+}
+
 export async function generateImage(input: ImageGenerationInput): Promise<ImageGenerationResponse> {
   const context = await getProviderContext();
   const caps = await getCapabilities(input.model, context);
@@ -541,6 +561,19 @@ async function generateImageInner(
   hash: string,
   context: ProviderContext,
 ): Promise<ImageGenerationResponse> {
+  const uploaded: string[] = [];
+  let bananaAiReferences: string[] | undefined;
+  try {
+    if (context.definition.kind === 'bananaai' && input.referenceImages?.length) {
+      bananaAiReferences = await uploadBananaAiReferences(input.referenceImages, hash, uploaded);
+    }
+  } catch (err) {
+    await deleteReferenceObjects(uploaded, s3DeleteOps(loadObjectStorageConfig())).catch(
+      () => undefined,
+    );
+    throw err;
+  }
+
   const generation = generationRepo.create({
     type: input.referenceImages?.length ? 'image-to-image' : 'text-to-image',
     mediaKind: 'image',
@@ -572,11 +605,21 @@ async function generateImageInner(
       ? buildDedicatedImageRequest(caps, input)
       : buildChatImageRequest(caps, input);
     const diagnostics = { sent: Object.keys(built.body), dropped: built.dropped };
-    const result = await context.client.generateImage(
-      caps.id,
-      built.body,
-      dedicated ? 'images' : 'chat',
-    );
+    let result: Awaited<ReturnType<typeof context.client.generateImage>>;
+    try {
+      if (bananaAiReferences) built.body.image_urls = bananaAiReferences;
+      result = await context.client.generateImage(
+        caps.id,
+        built.body,
+        dedicated ? 'images' : 'chat',
+      );
+    } finally {
+      if (uploaded.length > 0) {
+        await deleteReferenceObjects(uploaded, s3DeleteOps(loadObjectStorageConfig())).catch(
+          () => undefined,
+        );
+      }
+    }
 
     logger.info('image.request_built', {
       model: caps.id,
@@ -751,6 +794,34 @@ export async function createVideoJob(input: VideoGenerationInput): Promise<Gener
   const caps = await getCapabilities(input.model, context);
   validateVideoRequest(caps, input);
 
+  const uploaded: string[] = [];
+  let bananaAiFrames: { firstFrameUrl?: string; referenceUrls?: string[] } | undefined;
+  if (
+    context.definition.kind === 'bananaai' &&
+    (input.firstFrame || input.referenceImages?.length)
+  ) {
+    const runId = `video-${Date.now().toString(36)}`;
+    try {
+      let firstFrameUrl: string | undefined;
+      if (input.firstFrame) {
+        const stored = await uploadReferenceImage(input.firstFrame.url, runId);
+        uploaded.push(stored.key);
+        firstFrameUrl = stored.url;
+      }
+      const referenceUrls = await uploadBananaAiReferences(
+        input.referenceImages ?? [],
+        runId,
+        uploaded,
+      );
+      bananaAiFrames = { firstFrameUrl, referenceUrls };
+    } catch (err) {
+      await deleteReferenceObjects(uploaded, s3DeleteOps(loadObjectStorageConfig())).catch(
+        () => undefined,
+      );
+      throw err;
+    }
+  }
+
   const generation = generationRepo.create({
     type: input.firstFrame || input.referenceImages?.length ? 'image-to-video' : 'text-to-video',
     mediaKind: 'video',
@@ -773,7 +844,17 @@ export async function createVideoJob(input: VideoGenerationInput): Promise<Gener
   promptHistoryRepo.add(input.prompt, caps.id, generation.type);
 
   try {
-    const handle = await context.client.createVideoJob({ ...input, size: input.size });
+    const providerInput = bananaAiFrames
+      ? {
+          ...input,
+          size: input.size,
+          firstFrame: bananaAiFrames.firstFrameUrl
+            ? { url: bananaAiFrames.firstFrameUrl }
+            : input.firstFrame,
+          referenceImages: bananaAiFrames.referenceUrls?.map((url) => ({ url })),
+        }
+      : { ...input, size: input.size };
+    const handle = await context.client.createVideoJob(providerInput);
     const job = jobRepo.create({
       providerJobId: handle.jobId,
       providerId: context.definition.id,
@@ -807,6 +888,11 @@ export async function createVideoJob(input: VideoGenerationInput): Promise<Gener
         retryable: appErr.retryable,
       },
     });
+    if (uploaded.length > 0) {
+      await deleteReferenceObjects(uploaded, s3DeleteOps(loadObjectStorageConfig())).catch(
+        () => undefined,
+      );
+    }
     throw appErr;
   }
 }
